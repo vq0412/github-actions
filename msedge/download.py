@@ -6,10 +6,13 @@ import requests
 import shutil
 import subprocess
 
+# ARCHS = [
+#     "msedge-stable-win-x86",
+#     "msedge-stable-win-x64",
+#     "msedge-stable-win-ARM64",
+# ]
 ARCHS = [
-    "msedge-stable-win-x86",
-    "msedge-stable-win-x64",
-    "msedge-stable-win-ARM64",
+    "msedge-stable-win-x64"
 ]
 
 
