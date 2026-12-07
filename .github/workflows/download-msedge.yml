@@ -1,0 +1,45 @@
+name: Check Update and Upload Releases for MS Edge
+
+on:
+  workflow_dispatch:
+  schedule:
+  - cron: '0 * * * *'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+
+    - name: Check Update
+      run: python msedge/fetch.py
+
+    - name: Download Latest Stable Releases
+      run: python msedge/download.py
+
+    - name: Check for EXE Files
+      id: check_files
+      run: |
+        if find . -name "*.exe" -print -quit | grep -q .; then
+            echo "exe_exists=true" >> $GITHUB_ENV
+        else
+          echo "exe_exists=false" >> $GITHUB_ENV
+        fi
+
+    - name: Check if Tag Exists
+      id: check_tag
+      run: |
+        if git rev-parse "refs/tags/${{ env.latest_version }}" >/dev/null 2>&1; then
+          echo "tag_exists=true" >> $GITHUB_ENV
+        else
+          echo "tag_exists=false" >> $GITHUB_ENV
+        fi
+
+    - name: Upload Release
+      if: env.exe_exists == 'true' && env.tag_exists == 'false'
+      uses: softprops/action-gh-release@v3
+      with:
+        tag_name: ${{ env.latest_version }}
+        files: '*.exe'
