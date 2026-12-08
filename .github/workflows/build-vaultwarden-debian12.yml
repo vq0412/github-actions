@@ -282,6 +282,6 @@ jobs:
           else
             gh release create "$VW_VER" /tmp/release-assets/* \
               --repo "${{ github.repository }}" \
-              --title "Vaultwarden ${VW_VER} (Debian 12)" \
-              --notes "Automated build for **Debian 12 (Bookworm)** (SQLite) and built **Web Vault** (\`${WV_FILE}\`)."
+              --title "Vaultwarden ${VW_VER} Binary for Debian" \
+              --notes "Automated build for **Debian** (SQLite) and built **Web Vault** (\`${WV_FILE}\`)."
           fi

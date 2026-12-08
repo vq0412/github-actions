@@ -1,47 +1,109 @@
-name: Check Update and Upload Releases for MS Edge
+name: Release Microsoft Edge Stable Offline EXE (Windows x64)
 
 on:
-  workflow_dispatch:
   schedule:
-  - cron: '0 * * * *'
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
-  build:
+  check-and-release:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 0
+      - name: Check latest Microsoft Edge Stable Offline EXE (win-x64)
+        id: check_edge
+        run: |
+          set -euo pipefail
 
-    - name: Check Update
-      run: python msedge/fetch.py
+          curl -sSL "https://edgeupdates.microsoft.com/api/products" -o products.json
 
-    - name: Download Latest Stable Releases
-      run: python msedge/download.py
+          VERSION=$(jq -r '
+            .[]
+            | select(.Product == "Stable")
+            | .Releases[]
+            | select(.Platform == "Windows" and .Architecture == "x64")
+            | .ProductVersion
+          ' products.json | head -n 1)
 
-    - name: Check for EXE Files
-      id: check_files
-      run: |
-        if find . -name "*.exe" -print -quit | grep -q .; then
-            echo "exe_exists=true" >> $GITHUB_ENV
-        else
-          echo "exe_exists=false" >> $GITHUB_ENV
-        fi
+          echo "=== Available artifacts for Windows x64 Stable ==="
+          jq -r '
+            .[]
+            | select(.Product == "Stable")
+            | .Releases[]
+            | select(.Platform == "Windows" and .Architecture == "x64")
+            | .Artifacts[]
+            | "\(.ArtifactName // "unknown") -> \(.Location)"
+          ' products.json
 
-    - name: Check if Tag Exists
-      id: check_tag
-      run: |
-        if git rev-parse "refs/tags/${{ env.latest_version }}" >/dev/null 2>&1; then
-          echo "tag_exists=true" >> $GITHUB_ENV
-        else
-          echo "tag_exists=false" >> $GITHUB_ENV
-        fi
+          # Tìm artifact .exe có dấu hiệu offline / standalone / full / enterprise
+          DOWNLOAD_URL=$(jq -r '
+            .[]
+            | select(.Product == "Stable")
+            | .Releases[]
+            | select(.Platform == "Windows" and .Architecture == "x64")
+            | .Artifacts[]
+            | select(
+                ((.Location | test("\\.exe$"; "i")) or ((.ArtifactName // "" | ascii_downcase) | contains("exe")))
+                and (
+                  ((.ArtifactName // "" | ascii_downcase) | test("offline|standalone|full|enterprise"))
+                  or ((.Location | ascii_downcase) | test("offline|standalone|full|enterprise"))
+                )
+              )
+            | .Location
+          ' products.json | head -n 1)
 
-    - name: Upload Release
-      if: env.exe_exists == 'true' && env.tag_exists == 'false'
-      uses: softprops/action-gh-release@v2
-      with:
-        tag_name: "msedge-${{ env.latest_version }}"
-        files: '*.exe'
+          if [ -z "$VERSION" ] || [ -z "$DOWNLOAD_URL" ]; then
+            echo "Không tìm thấy link .exe offline installer cho msedge-stable-win-x64 trong API."
+            echo "Hãy kiểm tra danh sách artifacts in ở phía trên để xem Microsoft hiện cung cấp định dạng nào."
+            exit 1
+          fi
+
+          TAG_NAME="msedge-stable-win-x64-offline-exe-v${VERSION}"
+          FILE_NAME="MicrosoftEdgeOffline-${VERSION}-x64.exe"
+
+          echo "Latest version: $VERSION"
+          echo "Download URL: $DOWNLOAD_URL"
+          echo "Tag name: $TAG_NAME"
+          echo "File name: $FILE_NAME"
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "download_url=$DOWNLOAD_URL" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "file_name=$FILE_NAME" >> "$GITHUB_OUTPUT"
+
+          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG_NAME đã tồn tại. Bỏ qua."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Phát hiện phiên bản mới. Chuẩn bị tạo release."
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download Offline EXE installer
+        if: steps.check_edge.outputs.should_release == 'true'
+        run: |
+          set -euo pipefail
+          curl -fSL "${{ steps.check_edge.outputs.download_url }}" -o "${{ steps.check_edge.outputs.file_name }}"
+          ls -lh "${{ steps.check_edge.outputs.file_name }}"
+
+      - name: Create GitHub Release
+        if: steps.check_edge.outputs.should_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.check_edge.outputs.tag_name }}
+          name: "Microsoft Edge Stable Offline EXE (win-x64) ${{ steps.check_edge.outputs.version }}"
+          body: |
+            Automated release for **Microsoft Edge Stable Offline EXE (Windows x64)**.
+
+            - **Channel:** Stable
+            - **Platform / Arch:** Windows x64 (`win-x64`)
+            - **Installer Type:** Offline `.exe`
+            - **Version:** `${{ steps.check_edge.outputs.version }}`
+            - **Source URL:** ${{ steps.check_edge.outputs.download_url }}
+          files: ${{ steps.check_edge.outputs.file_name }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
