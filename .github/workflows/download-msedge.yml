@@ -12,98 +12,139 @@ jobs:
   check-and-release:
     runs-on: ubuntu-latest
     steps:
-      - name: Check latest Microsoft Edge Stable Offline EXE (win-x64)
-        id: check_edge
+      - name: Query CDP API for msedge-stable-win-x64
+        id: cdp
         run: |
           set -euo pipefail
 
-          curl -sSL "https://edgeupdates.microsoft.com/api/products" -o products.json
+          APP_ID="msedge-stable-win-x64"
+          UA="Microsoft Edge Update/1.3.183.29;winhttp"
 
-          VERSION=$(jq -r '
-            .[]
-            | select(.Product == "Stable")
-            | .Releases[]
-            | select(.Platform == "Windows" and .Architecture == "x64")
-            | .ProductVersion
-          ' products.json | head -n 1)
+          # 1. Lấy phiên bản mới nhất
+          VERSION=$(curl -ksSL -X POST \
+            -H "User-Agent: ${UA}" \
+            -H "Content-Type: application/json" \
+            -d '{"targetingAttributes":{"IsInternalUser":true,"Updater":"MicrosoftEdgeUpdate","UpdaterVersion":"1.3.183.29"}}' \
+            "https://msedge.api.cdp.microsoft.com/api/v2/contents/Browser/namespaces/Default/names/${APP_ID}/versions/latest?action=select" \
+            | jq -r '.ContentId.Version // empty')
 
-          echo "=== Available artifacts for Windows x64 Stable ==="
-          jq -r '
-            .[]
-            | select(.Product == "Stable")
-            | .Releases[]
-            | select(.Platform == "Windows" and .Architecture == "x64")
-            | .Artifacts[]
-            | "\(.ArtifactName // "unknown") -> \(.Location)"
-          ' products.json
-
-          # Tìm artifact .exe có dấu hiệu offline / standalone / full / enterprise
-          DOWNLOAD_URL=$(jq -r '
-            .[]
-            | select(.Product == "Stable")
-            | .Releases[]
-            | select(.Platform == "Windows" and .Architecture == "x64")
-            | .Artifacts[]
-            | select(
-                ((.Location | test("\\.exe$"; "i")) or ((.ArtifactName // "" | ascii_downcase) | contains("exe")))
-                and (
-                  ((.ArtifactName // "" | ascii_downcase) | test("offline|standalone|full|enterprise"))
-                  or ((.Location | ascii_downcase) | test("offline|standalone|full|enterprise"))
-                )
-              )
-            | .Location
-          ' products.json | head -n 1)
-
-          if [ -z "$VERSION" ] || [ -z "$DOWNLOAD_URL" ]; then
-            echo "Không tìm thấy link .exe offline installer cho msedge-stable-win-x64 trong API."
-            echo "Hãy kiểm tra danh sách artifacts in ở phía trên để xem Microsoft hiện cung cấp định dạng nào."
+          if [ -z "$VERSION" ]; then
+            echo "Không lấy được Version từ CDP API."
             exit 1
           fi
 
-          TAG_NAME="msedge-stable-win-x64-offline-exe-v${VERSION}"
-          FILE_NAME="MicrosoftEdgeOffline-${VERSION}-x64.exe"
+          # 2. Lấy danh sách file và chọn file .exe lớn nhất (fallback sang file lớn nhất nếu không có .exe)
+          FILES_JSON=$(curl -ksSL -X POST \
+            -H "User-Agent: ${UA}" \
+            "https://msedge.api.cdp.microsoft.com/api/v1.1/internal/contents/Browser/namespaces/Default/names/${APP_ID}/versions/${VERSION}/files?action=GenerateDownloadInfo")
 
-          echo "Latest version: $VERSION"
-          echo "Download URL: $DOWNLOAD_URL"
-          echo "Tag name: $TAG_NAME"
-          echo "File name: $FILE_NAME"
+          CHOSEN=$(echo "$FILES_JSON" | jq -c '
+            (
+              [.[] | select(((.Url // "") | test("\\.exe(\\?|$)"; "i")) or (((.FileId // "") | test("\\.exe$"; "i"))))]
+              | if length > 0 then . else . end
+            )
+            | sort_by(.SizeInBytes // 0)
+            | reverse
+            | .[0] // empty
+          ')
+
+          if [ -z "$CHOSEN" ]; then
+            echo "Không tìm thấy thông tin file tải xuống."
+            exit 1
+          fi
+
+          RAW_URL=$(echo "$CHOSEN" | jq -r '.Url // empty')
+          URL="${RAW_URL/http:\/\/msedge.b/https:\/\/msedge.sb}"
+          FILE_ID=$(echo "$CHOSEN" | jq -r '.FileId // empty')
+          SIZE_BYTES=$(echo "$CHOSEN" | jq -r '.SizeInBytes // 0')
+          SHA256_B64=$(echo "$CHOSEN" | jq -r '.Hashes.Sha256 // empty')
+
+          if [ -z "$URL" ]; then
+            echo "URL tải xuống rỗng."
+            exit 1
+          fi
+
+          # Xác định tên file đầu ra (.exe)
+          if [ -n "$FILE_ID" ]; then
+            FILE_NAME="$FILE_ID"
+          else
+            CLEAN_PATH="${URL%%\?*}"
+            FILE_NAME="$(basename "$CLEAN_PATH")"
+          fi
+          case "${FILE_NAME,,}" in
+            *.exe) ;;
+            *) FILE_NAME="${FILE_NAME}.exe" ;;
+          esac
+
+          # Giải mã SHA-256 từ Base64 sang hex nếu có
+          SHA256_HEX=""
+          if [ -n "$SHA256_B64" ]; then
+            if [ "${#SHA256_B64}" -eq 64 ]; then
+              SHA256_HEX="${SHA256_B64,,}"
+            else
+              SHA256_HEX=$(printf '%s' "$SHA256_B64" | base64 -d 2>/dev/null | od -An -tx1 | tr -d ' \n')
+            fi
+          fi
+
+          TAG_NAME="msedge-stable-win-x64-v${VERSION}"
+
+          echo "Version:    $VERSION"
+          echo "File name:  $FILE_NAME"
+          echo "Size bytes: $SIZE_BYTES"
+          echo "SHA-256:    $SHA256_HEX"
+          echo "Tag name:   $TAG_NAME"
 
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "download_url=$DOWNLOAD_URL" >> "$GITHUB_OUTPUT"
-          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "file_name=$FILE_NAME" >> "$GITHUB_OUTPUT"
+          echo "size_bytes=$SIZE_BYTES" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256_HEX" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
 
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $TAG_NAME đã tồn tại. Bỏ qua."
             echo "should_release=false" >> "$GITHUB_OUTPUT"
           else
-            echo "Phát hiện phiên bản mới. Chuẩn bị tạo release."
+            echo "Phát hiện phiên bản mới $VERSION. Chuẩn bị tải và tạo release."
             echo "should_release=true" >> "$GITHUB_OUTPUT"
           fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Download Offline EXE installer
-        if: steps.check_edge.outputs.should_release == 'true'
+      - name: Download EXE and verify SHA-256
+        if: steps.cdp.outputs.should_release == 'true'
         run: |
           set -euo pipefail
-          curl -fSL "${{ steps.check_edge.outputs.download_url }}" -o "${{ steps.check_edge.outputs.file_name }}"
-          ls -lh "${{ steps.check_edge.outputs.file_name }}"
+
+          FILE_NAME="${{ steps.cdp.outputs.file_name }}"
+          EXPECTED_SHA256="${{ steps.cdp.outputs.sha256 }}"
+
+          curl -fSL "${{ steps.cdp.outputs.url }}" -o "$FILE_NAME"
+          ls -lh "$FILE_NAME"
+
+          if [ -n "$EXPECTED_SHA256" ]; then
+            ACTUAL_SHA256=$(sha256sum "$FILE_NAME" | awk '{print tolower($1)}')
+            if [ "$ACTUAL_SHA256" != "${EXPECTED_SHA256,,}" ]; then
+              echo "SHA-256 không khớp! Expected: ${EXPECTED_SHA256,,}, Actual: $ACTUAL_SHA256"
+              exit 1
+            fi
+            echo "SHA-256 khớp hoàn toàn."
+          fi
 
       - name: Create GitHub Release
-        if: steps.check_edge.outputs.should_release == 'true'
+        if: steps.cdp.outputs.should_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.check_edge.outputs.tag_name }}
-          name: "Microsoft Edge Stable Offline EXE (win-x64) ${{ steps.check_edge.outputs.version }}"
+          tag_name: ${{ steps.cdp.outputs.tag_name }}
+          name: "Microsoft Edge Stable (win-x64) ${{ steps.cdp.outputs.version }}"
           body: |
-            Automated release for **Microsoft Edge Stable Offline EXE (Windows x64)**.
+            Automated release for **msedge-stable-win-x64** via Microsoft Edge CDP API.
 
-            - **Channel:** Stable
-            - **Platform / Arch:** Windows x64 (`win-x64`)
-            - **Installer Type:** Offline `.exe`
-            - **Version:** `${{ steps.check_edge.outputs.version }}`
-            - **Source URL:** ${{ steps.check_edge.outputs.download_url }}
-          files: ${{ steps.check_edge.outputs.file_name }}
+            - **App ID:** `msedge-stable-win-x64`
+            - **Version:** `${{ steps.cdp.outputs.version }}`
+            - **File:** `${{ steps.cdp.outputs.file_name }}`
+            - **Size (bytes):** `${{ steps.cdp.outputs.size_bytes }}`
+            - **SHA-256:** `${{ steps.cdp.outputs.sha256 }}`
+          files: ${{ steps.cdp.outputs.file_name }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
