@@ -1,0 +1,110 @@
+name: Delete Releases by Keyword
+
+on:
+  workflow_dispatch:
+    inputs:
+      keyword:
+        description: 'Từ khóa để lọc release cần xóa (khớp theo tag hoặc tên release, phân biệt chữ hoa/thường hoặc không tùy cấu hình)'
+        required: true
+        type: string
+      case_insensitive:
+        description: 'Không phân biệt chữ hoa/thường (true/false)'
+        required: false
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+      delete_git_tag:
+        description: 'Xóa luôn Git tag tương ứng trên repo sau khi xóa release'
+        required: false
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+      dry_run:
+        description: 'Chạy thử (chỉ liệt kê release khớp từ khóa, không xóa thật)'
+        required: false
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+      confirm:
+        description: 'Khi dry_run=false, nhập chính xác chữ DELETE để thực thi xóa'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  delete-matching-releases:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete matching releases
+        run: |
+          set -euo pipefail
+
+          KEYWORD="${{ inputs.keyword }}"
+          CASE_INSENSITIVE="${{ inputs.case_insensitive }}"
+          DELETE_TAG="${{ inputs.delete_git_tag }}"
+          DRY_RUN="${{ inputs.dry_run }}"
+          CONFIRM="${{ inputs.confirm }}"
+
+          if [ -z "$KEYWORD" ]; then
+            echo "Từ khóa không được để trống."
+            exit 1
+          fi
+
+          if [ "$DRY_RUN" != "true" ] && [ "$CONFIRM" != "DELETE" ]; then
+            echo "An toàn: bạn đã đặt dry_run=false nhưng chưa nhập confirm=DELETE. Hủy thao tác."
+            exit 1
+          fi
+
+          # Lấy toàn bộ danh sách release (tối đa 1000)
+          RELEASES_JSON=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,name)
+
+          # Lọc các release có tagName hoặc name chứa từ khóa
+          MATCHED_TAGS=$(echo "$RELEASES_JSON" | jq -r --arg kw "$KEYWORD" --arg ci "$CASE_INSENSITIVE" '
+            .[]
+            | .tagName as $t
+            | (.name // "") as $n
+            | if $ci == "true" then
+                select((($t | ascii_downcase) | contains($kw | ascii_downcase)) or (($n | ascii_downcase) | contains($kw | ascii_downcase)))
+              else
+                select(($t | contains($kw)) or ($n | contains($kw)))
+              end
+            | .tagName
+          ')
+
+          if [ -z "$MATCHED_TAGS" ]; then
+            echo "Không tìm thấy release nào khớp với từ khóa: \"$KEYWORD\""
+            exit 0
+          fi
+
+          echo "Các release khớp với từ khóa \"$KEYWORD\":"
+          echo "$MATCHED_TAGS"
+          echo "----------------------------------------"
+
+          if [ "$DRY_RUN" == "true" ]; then
+            echo "[DRY RUN] Không xóa release nào. Đặt dry_run=false và confirm=DELETE để xóa thật."
+            exit 0
+          fi
+
+          while IFS= read -r TAG; do
+            [ -z "$TAG" ] && continue
+            echo "Đang xóa release: $TAG"
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
+
+            if [ "$DELETE_TAG" == "true" ]; then
+              echo "Đang xóa git tag: $TAG"
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" >/dev/null 2>&1 || true
+            fi
+          done <<< "$MATCHED_TAGS"
+
+          echo "Hoàn tất xóa các release khớp từ khóa."
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
