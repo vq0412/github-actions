@@ -24,6 +24,7 @@ jobs:
     outputs:
       version: ${{ steps.ver.outputs.version }}
       git_tag: ${{ steps.ver.outputs.git_tag }}
+      release_tag: ${{ steps.ver.outputs.release_tag }}
       wv_tag: ${{ steps.ver.outputs.wv_tag }}
       should_run: ${{ steps.ver.outputs.should_run }}
     steps:
@@ -65,6 +66,8 @@ jobs:
             exit 1
           fi
 
+          RELEASE_TAG="vaultwarden-${VW_VER}"
+
           # Thử lấy tag mới nhất của vw_web_builds để checkout đúng bản web vault
           WV_TAG=$(curl -fsSL \
             -H "Authorization: Bearer ${GH_TOKEN}" \
@@ -76,8 +79,7 @@ jobs:
           fi
 
           EXISTS="false"
-          if gh release view "$VW_VER" --repo "${{ github.repository }}" >/dev/null 2>&1 || \
-             gh release view "v${VW_VER}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+          if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             EXISTS="true"
           fi
 
@@ -88,9 +90,10 @@ jobs:
 
           echo "version=$VW_VER" >> "$GITHUB_OUTPUT"
           echo "git_tag=$GIT_TAG" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "wv_tag=$WV_TAG" >> "$GITHUB_OUTPUT"
           echo "should_run=$SHOULD_RUN" >> "$GITHUB_OUTPUT"
-          echo "Target VW: $VW_VER ($GIT_TAG) | WV tag: ${WV_TAG:-HEAD} | Should run: $SHOULD_RUN"
+          echo "Target VW: $VW_VER (src tag: $GIT_TAG, release tag: $RELEASE_TAG) | WV tag: ${WV_TAG:-HEAD} | Should run: $SHOULD_RUN"
 
   build-vaultwarden-deb12:
     needs: resolve-version
@@ -262,25 +265,19 @@ jobs:
           path: /tmp/release-assets
           merge-multiple: true
 
-      - name: Generate SHA256 checksums
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd /tmp/release-assets
-          sha256sum * > SHA256SUMS.txt
-
       - name: Create GitHub Release
         shell: bash
         env:
           VW_VER: ${{ needs.resolve-version.outputs.version }}
+          RELEASE_TAG: ${{ needs.resolve-version.outputs.release_tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           WV_FILE=$(ls /tmp/release-assets/web-vault-*.tar.gz | xargs -n1 basename)
-          if gh release view "$VW_VER" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "$VW_VER" /tmp/release-assets/* --repo "${{ github.repository }}" --clobber
+          if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" /tmp/release-assets/* --repo "${{ github.repository }}" --clobber
           else
-            gh release create "$VW_VER" /tmp/release-assets/* \
+            gh release create "$RELEASE_TAG" /tmp/release-assets/* \
               --repo "${{ github.repository }}" \
               --title "Vaultwarden ${VW_VER} Binary for Debian" \
               --notes "Automated build for **Debian** (SQLite) and built **Web Vault** (\`${WV_FILE}\`)."
