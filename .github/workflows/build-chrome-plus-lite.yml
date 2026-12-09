@@ -106,7 +106,8 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang-cl `
             -DCMAKE_RC_COMPILER=llvm-rc `
             -DCMAKE_MT=llvm-mt `
-            -DCMAKE_BUILD_TYPE=$cmakeConfig `
+            -DCMAKE_BUILD_TYPE="$cmakeConfig" `
+            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF `
             -DCHROME_PLUS_ARCH="x64" `
             -DCHROME_PLUS_BUILD_VERSION="$version" `
             -DCHROME_PLUS_USE_VC_LTL=ON
@@ -122,7 +123,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
           Copy-Item $dllFile.FullName -Destination (Join-Path $outDir "version.dll") -Force
           Copy-Item "src/chrome++.ini" -Destination (Join-Path $outDir "chrome++.ini") -Force
-          
+
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
