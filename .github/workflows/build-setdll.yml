@@ -5,7 +5,7 @@ on:
     branches: [ main ]
     paths:
       - "setdll/src/**"
-      - ".github/workflows/build-x64.yml"
+      - ".github/workflows/build-setdll.yml"
   workflow_dispatch:
     inputs:
       version:
@@ -122,18 +122,18 @@ jobs:
           & rc.exe /nologo /Isetdll\src /fo"build\obj\setdll\setdll.res" "setdll\src\setdll.rc"
           if ($LASTEXITCODE -ne 0) { throw "Biên dịch tài nguyên setdll.rc thất bại." }
 
-          $srcFiles = Get-ChildItem -Path "setdll\src" -Filter "*.cpp" | ForEach-Object { $_.FullName }
+          $srcFiles = @(Get-ChildItem -Path "setdll\src" -Filter "*.cpp" | ForEach-Object { $_.FullName })
           $setdllFlags = @("/nologo", "/c", "/O2", "/MT", "/EHsc", "/std:c++20", "/utf-8", "/Fo:build\obj\setdll\")
 
-          & cl.exe @setdllFlags @commonDefines "/I$detoursSrc" "/Isetdll\src" @srcFiles
+          & cl.exe @setdllFlags @commonDefines "/I$detoursSrc" "/Isetdll\src" $srcFiles
           if ($LASTEXITCODE -ne 0) { throw "Biên dịch setdll/src/*.cpp thất bại." }
 
-          $setdllObjs = Get-ChildItem -Path "build\obj\setdll" -Filter "*.obj" | ForEach-Object { $_.FullName }
+          $setdllObjs = @(Get-ChildItem -Path "build\obj\setdll" -Filter "*.obj" | ForEach-Object { $_.FullName })
           $libs = @("kernel32.lib", "user32.lib", "comctl32.lib", "shell32.lib", "comdlg32.lib", "shlwapi.lib")
 
-          & link.exe /nologo /DYNAMICBASE /SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup `
+          & link.exe /nologo /MACHINE:X64 /DYNAMICBASE /SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup `
             /OUT:"build\release\setdll-x64.exe" `
-            @setdllObjs "build\obj\setdll\setdll.res" "build\obj\detours\detours.lib" @libs
+            $setdllObjs "build\obj\setdll\setdll.res" "build\obj\detours\detours.lib" $libs
           if ($LASTEXITCODE -ne 0) { throw "Link setdll-x64.exe thất bại." }
 
           Get-Item "build\release\setdll-x64.exe"
