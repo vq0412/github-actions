@@ -1,11 +1,11 @@
 name: Build setdll-x64
 
 on:
-  push:
-    branches: [ main ]
-    paths:
-      - "setdll/src/**"
-      - ".github/workflows/build-setdll.yml"
+  # push:
+  #   branches: [ main ]
+  #   paths:
+  #     - "setdll/src/**"
+  #     - ".github/workflows/build-setdll.yml"
   workflow_dispatch:
     inputs:
       version:
@@ -39,7 +39,7 @@ jobs:
             fi
           else
             COMMIT_HASH=$(git rev-parse --short HEAD)
-            VERSION="alpha-${COMMIT_HASH}"
+            VERSION="${COMMIT_HASH}"
           fi
 
           TAG_NAME="setdll-${VERSION}"
