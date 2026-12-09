@@ -99,7 +99,7 @@ jobs:
           $version = "${{ env.VERSION }}"
           $cmakeConfig = if ($mode -eq "debug") { "Debug" } else { "MinSizeRel" }
           $buildDir = "build/$arch/$mode"
-          $outDir = "../out/$arch/$mode"
+          $outDir = Join-Path (Get-Location).Path "..\out\$arch\$mode"
 
           cmake -S . -B $buildDir -G Ninja `
             -DCMAKE_C_COMPILER=clang-cl `
@@ -107,16 +107,22 @@ jobs:
             -DCMAKE_RC_COMPILER=llvm-rc `
             -DCMAKE_MT=llvm-mt `
             -DCMAKE_BUILD_TYPE=$cmakeConfig `
-            -DCHROME_PLUS_ARCH=$arch `
+            -DCHROME_PLUS_ARCH="x64" `
             -DCHROME_PLUS_BUILD_VERSION="$version" `
             -DCHROME_PLUS_USE_VC_LTL=ON
 
           cmake --build $buildDir --parallel
 
-          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-          Copy-Item "$buildDir/version.dll" -Destination "$outDir/version.dll" -Force
-          Copy-Item "src/chrome++.ini" -Destination "$outDir/chrome++.ini" -Force
+          $dllFile = Get-ChildItem -Path $buildDir -Recurse -Filter "version.dll" | Select-Object -First 1
+          if (-not $dllFile) {
+            Write-Error "Không tìm thấy version.dll sau khi build."
+            exit 1
+          }
 
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          Copy-Item $dllFile.FullName -Destination (Join-Path $outDir "version.dll") -Force
+          Copy-Item "src/chrome++.ini" -Destination (Join-Path $outDir "chrome++.ini") -Force
+          
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
