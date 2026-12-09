@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (SemVer, ví dụ: 1.20.3 - để trống sẽ dùng alpha-<sha>)'
+        description: 'Release version (SemVer, ví dụ: 1.20.3 - để trống sẽ dùng mã sha)'
         required: false
       build_mode:
         description: 'Build mode'
@@ -52,7 +52,7 @@ jobs:
           if [ -n "$INPUT_VERSION" ]; then
             VERSION="$INPUT_VERSION"
           else
-            VERSION="alpha-${GITHUB_SHA:0:7}"
+            VERSION="${GITHUB_SHA:0:7}"
           fi
 
           if [ "${{ github.event_name }}" == "workflow_dispatch" ] && [ -n "$INPUT_MODE" ]; then
@@ -148,7 +148,7 @@ jobs:
           if [ -n "$INPUT_VERSION" ]; then
             VERSION="$INPUT_VERSION"
           else
-            VERSION="alpha-${GITHUB_SHA:0:7}"
+            VERSION="${GITHUB_SHA:0:7}"
           fi
           TAG_NAME="chrome-plus-lite-${VERSION}"
 
