@@ -1,12 +1,12 @@
 name: Build & Release Chrome++ Lite (x64)
 
 on:
-  # push:
-  #   paths:
-  #     - 'chrome_plus_lite/**'
-  #     - '.github/workflows/build-chrome-plus-lite.yml'
-  #   paths-ignore:
-  #     - '**.md'
+  push:
+    paths:
+      - 'chrome_plus_lite/**'
+      - '.github/workflows/build-chrome-plus-lite.yml'
+    paths-ignore:
+      - '**.md'
   workflow_dispatch:
     inputs:
       version:
@@ -43,28 +43,33 @@ jobs:
             git clone --depth 1 https://github.com/microsoft/Detours.git chrome_plus_lite/detours
           fi
 
-      - name: Set Version
+      - name: Set Version & Build Mode
         shell: bash
         env:
           INPUT_VERSION: ${{ github.event.inputs.version }}
+          INPUT_MODE: ${{ github.event.inputs.build_mode }}
         run: |
           if [ -n "$INPUT_VERSION" ]; then
             VERSION="$INPUT_VERSION"
           else
             VERSION="alpha-${GITHUB_SHA:0:7}"
           fi
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      - name: Set Build Mode
-        shell: bash
-        run: |
-          if [ "${{ github.event_name }}" == "workflow_dispatch" ] && [ -n "${{ github.event.inputs.build_mode }}" ]; then
-            BUILD_MODE="${{ github.event.inputs.build_mode }}"
+          if [ "${{ github.event_name }}" == "workflow_dispatch" ] && [ -n "$INPUT_MODE" ]; then
+            BUILD_MODE="$INPUT_MODE"
           else
             BUILD_MODE="release"
           fi
+
+          SUFFIX=""
+          if [ "$BUILD_MODE" = "debug" ]; then
+            SUFFIX="-debug"
+          fi
+
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "BUILD_MODE=$BUILD_MODE" >> "$GITHUB_ENV"
-          echo "Using BUILD_MODE=$BUILD_MODE"
+          echo "ARTIFACT_NAME=version-x64${SUFFIX}-${VERSION}" >> "$GITHUB_ENV"
+          echo "Using VERSION=$VERSION, BUILD_MODE=$BUILD_MODE"
 
       - name: Install Latest LLVM
         shell: bash
@@ -77,7 +82,7 @@ jobs:
           LLVM_DIR="$(cygpath -u "$RUNNER_TEMP")/llvm"
           gh release download "$LLVM_TAG" --repo llvm/llvm-project --pattern "clang+llvm-*$PACKAGE_SUFFIX" --output "$LLVM_DIR.tar.zst"
           mkdir -p "$LLVM_DIR"
-          zstd -dc --long=30 "$LLVM_DIR.tar.zst" \vert{} tar -xf - -C "$LLVM_DIR" --strip-components=1
+          zstd -dc --long=30 "$LLVM_DIR.tar.zst" | tar -xf - -C "$LLVM_DIR" --strip-components=1
           cygpath -w "$LLVM_DIR/bin" >> "$GITHUB_PATH"
 
       - name: Setup MSVC Environment
@@ -115,7 +120,7 @@ jobs:
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: version-x64${{ env.BUILD_MODE == 'debug' && '-debug' \vert{}\vert{} '' }}-${{ env.VERSION }}
+          name: ${{ env.ARTIFACT_NAME }}
           path: out/x64/${{ env.BUILD_MODE }}/*
 
   release:
@@ -147,4 +152,43 @@ jobs:
           fi
 
           PRERELEASE="false"
-          if
+          if [[ "$VERSION" == alpha-* || "$VERSION" == *-* ]]; then
+            PRERELEASE="true"
+          fi
+
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "BUILD_MODE=$BUILD_MODE" >> "$GITHUB_ENV"
+          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+
+      - name: Download Build Artifact
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Package Zip Asset
+        shell: bash
+        run: |
+          mkdir -p release_assets
+          SUFFIX=""
+          if [ "$BUILD_MODE" = "debug" ]; then
+            SUFFIX="-debug"
+          fi
+
+          SRC_DIR="artifacts/version-x64${SUFFIX}-${VERSION}"
+          ZIP_FILE="release_assets/chrome-plus-lite-x64${SUFFIX}-${VERSION}.zip"
+          if [ ! -d "$SRC_DIR" ]; then
+            echo "Missing artifact directory: $SRC_DIR" >&2
+            exit 1
+          fi
+          (cd "$SRC_DIR" && zip -r "../../$ZIP_FILE" .)
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: ${{ steps.meta.outputs.tag_name }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          files: release_assets/*.zip
+          body: |
+            Automated x64 build of `version.dll` and `chrome++.ini` for Google Chrome and Microsoft Edge (`${{ env.BUILD_MODE }}`).
