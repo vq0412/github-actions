@@ -1,12 +1,12 @@
 name: Build & Release Chrome++ Lite (x64)
 
 on:
-  push:
-    paths-ignore:
-      - '**.md'
-      - '.clang-format'
-      - '.gitignore'
-      - 'LICENSE'
+  # push:
+  #   paths-ignore:
+  #     - '**.md'
+  #     - '.clang-format'
+  #     - '.gitignore'
+  #     - 'LICENSE'
   workflow_dispatch:
     inputs:
       version:

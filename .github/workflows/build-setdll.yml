@@ -89,18 +89,31 @@ jobs:
 
           New-Item -ItemType Directory -Force -Path "build\obj\detours", "build\obj\setdll", "build\release" | Out-Null
 
+          $detoursSrc = @("detours\src", "setdll\detours\src") | Where-Object { Test-Path (Join-Path $_ "detours.cpp") } | Select-Object -First 1
+          if (-not $detoursSrc) {
+            $found = Get-ChildItem -Path . -Filter "detours.cpp" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) {
+              $detoursSrc = $found.DirectoryName
+            }
+          }
+          if (-not $detoursSrc) {
+            git clone --depth 1 https://github.com/microsoft/Detours.git build\_detours_repo
+            $detoursSrc = "build\_detours_repo\src"
+          }
+          Write-Host "Using Detours source dir: $detoursSrc"
+
           $commonDefines = @("/DWIN32", "/D_WIN32", "/DUNICODE", "/D_UNICODE", "/D_CRT_SECURE_NO_WARNINGS", "/D_CRT_NONSTDC_NO_DEPRECATE", "/DNDEBUG")
           $commonFlags   = @("/nologo", "/c", "/O2", "/MT", "/EHsc", "/std:c++20", "/utf-8", "/Fo:build\obj\detours\")
 
           $detoursFiles = @(
-            "detours\src\detours.cpp",
-            "detours\src\disasm.cpp",
-            "detours\src\image.cpp",
-            "detours\src\modules.cpp",
-            "detours\src\disolx64.cpp"
+            (Join-Path $detoursSrc "detours.cpp"),
+            (Join-Path $detoursSrc "disasm.cpp"),
+            (Join-Path $detoursSrc "image.cpp"),
+            (Join-Path $detoursSrc "modules.cpp"),
+            (Join-Path $detoursSrc "disolx64.cpp")
           )
 
-          & cl.exe @commonFlags @commonDefines "/D_AMD64_" "/Idetours\src" @detoursFiles
+          & cl.exe @commonFlags @commonDefines "/D_AMD64_" "/I$detoursSrc" @detoursFiles
           if ($LASTEXITCODE -ne 0) { throw "Biên dịch detours thất bại." }
 
           & lib.exe /nologo /out:build\obj\detours\detours.lib build\obj\detours\*.obj
@@ -112,7 +125,7 @@ jobs:
           $srcFiles = Get-ChildItem -Path "setdll\src" -Filter "*.cpp" | ForEach-Object { $_.FullName }
           $setdllFlags = @("/nologo", "/c", "/O2", "/MT", "/EHsc", "/std:c++20", "/utf-8", "/Fo:build\obj\setdll\")
 
-          & cl.exe @setdllFlags @commonDefines "/Idetours\src" "/Isetdll\src" @srcFiles
+          & cl.exe @setdllFlags @commonDefines "/I$detoursSrc" "/Isetdll\src" @srcFiles
           if ($LASTEXITCODE -ne 0) { throw "Biên dịch setdll/src/*.cpp thất bại." }
 
           $setdllObjs = Get-ChildItem -Path "build\obj\setdll" -Filter "*.obj" | ForEach-Object { $_.FullName }
