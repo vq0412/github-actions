@@ -2,11 +2,11 @@ name: Build & Release Chrome++ Lite (x64)
 
 on:
   push:
-    paths:
-      - 'chrome_plus_lite/**'
-      - '.github/workflows/build-chrome-plus-lite.yml'
     paths-ignore:
       - '**.md'
+      - '.clang-format'
+      - '.gitignore'
+      - 'LICENSE'
   workflow_dispatch:
     inputs:
       version:
