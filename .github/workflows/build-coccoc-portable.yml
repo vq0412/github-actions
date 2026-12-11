@@ -69,7 +69,6 @@ jobs:
           Write-Host "Latest Cốc Cốc x64 version: $latestVer" -ForegroundColor Cyan
           Write-Host "Direct offline installer URL: $directExeUrl" -ForegroundColor Green
 
-          # Kiểm tra các bản portable đã phát hành trong repo hiện tại
           $ghHeaders = @{
             "Authorization" = "Bearer $env:GITHUB_TOKEN"
             "Accept"        = "application/vnd.github+json"
@@ -163,7 +162,7 @@ jobs:
             & "C:\Program Files\7-Zip\7z.exe" x $sevenZFile.FullName "-o$tempDir\ext2" -y | Out-Null
             $searchPath = "$tempDir\ext2"
           } else {
-            $sevenZFallback = Get-ChildItem -Path "$tempDir\ext1" -Filter "*.7z" | Select-Object -First 1
+            $sevenZFallback = Get-ChildItem -Path "$tempDir\ext1" -Filter "*.7z" -Recurse | Select-Object -First 1
             if ($sevenZFallback) {
               Write-Host "Found fallback $($sevenZFallback.Name), continuing extraction..." -ForegroundColor Yellow
               & "C:\Program Files\7-Zip\7z.exe" x $sevenZFallback.FullName "-o$tempDir\ext2" -y | Out-Null
@@ -511,9 +510,9 @@ jobs:
             "Accept"        = "application/vnd.github+json"
           }
 
-          # Tìm release mới nhất trong repo hiện tại theo từ khóa "chromeplusplusnextlite"
           $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/releases?per_page=100" -Headers $ghHeaders -ErrorAction Stop
 
+          # 1. Tìm release mới nhất theo từ khóa "chromeplusplusnextlite"
           $matchedRelease = $null
           $matchedAsset = $null
 
@@ -523,10 +522,10 @@ jobs:
                         ($rel.body -match 'chromeplusplusnextlite')
 
             $asset = $rel.assets | Where-Object {
-              $_.name -match 'chrome\+\+-next-lite-x64-.*\.zip$' -or $_.name -match 'chromeplusplusnextlite.*\.zip$'
+              $_.name -match '^chrome\+\+-next-lite-x64-.*\.zip$' -or $_.name -match 'chromeplusplusnextlite.*\.zip$'
             } | Select-Object -First 1
 
-            if ($asset -and ($relMatch -or $asset.name -match 'chrome\+\+-next-lite-x64-')) {
+            if ($asset -and ($relMatch -or $asset.name -match '^chrome\+\+-next-lite-x64-')) {
               $matchedRelease = $rel
               $matchedAsset = $asset
               break
@@ -544,49 +543,98 @@ jobs:
 
           "CHROMEPLUS_VERSION=$chromePlusVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "CHROMEPLUS_ASSET=$chromePlusAssetName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-
           Write-Host "Found chrome++ next lite release: $chromePlusVersion ($chromePlusAssetName)" -ForegroundColor Cyan
 
+          # 2. Tìm release mới nhất theo từ khóa "setdll" và có file setdll-x64.exe
+          $setDllRelease = $null
+          $setDllAsset = $null
+
+          foreach ($rel in $releases) {
+            $relMatch = ($rel.tag_name -match 'setdll') -or
+                        ($rel.name -match 'setdll') -or
+                        ($rel.body -match 'setdll')
+
+            $asset = $rel.assets | Where-Object {
+              $_.name -eq 'setdll-x64.exe'
+            } | Select-Object -First 1
+
+            if ($asset -and ($relMatch -or $asset.name -eq 'setdll-x64.exe')) {
+              $setDllRelease = $rel
+              $setDllAsset = $asset
+              break
+            }
+          }
+
+          if (-not $setDllAsset) {
+            Write-Error "Could not find asset 'setdll-x64.exe' matching keyword 'setdll' in releases of ${{ github.repository }}."
+            exit 1
+          }
+
+          $setDllVersion = $setDllRelease.tag_name
+          $setDllDownloadUrl = $setDllAsset.browser_download_url
+          "SETDLL_VERSION=$setDllVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Found setdll-x64.exe in release: $setDllVersion" -ForegroundColor Cyan
+
+          # Chuẩn bị thư mục làm việc
           if (Test-Path $tempDir) { Remove-Item $tempDir -Recurse -Force }
           New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
           if (Test-Path $rootPath) { Remove-Item $rootPath -Recurse -Force }
           New-Item -ItemType Directory -Path $rootPath -Force | Out-Null
           New-Item -ItemType Directory -Path $portablePath -Force | Out-Null
 
+          # Tải chrome++-next-lite-x64-*.zip và setdll-x64.exe
           $chromePlusZipPath = "$tempDir\$chromePlusAssetName"
+          $downloadedSetDllPath = "$tempDir\setdll-x64.exe"
+
           Write-Host "Downloading $chromePlusAssetName..." -ForegroundColor Yellow
           (New-Object System.Net.WebClient).DownloadFile($chromePlusDownloadUrl, $chromePlusZipPath)
 
-          # Copy chrome++.ini (không sao chép file .bat hoặc .reg)
+          Write-Host "Downloading setdll-x64.exe..." -ForegroundColor Yellow
+          (New-Object System.Net.WebClient).DownloadFile($setDllDownloadUrl, $downloadedSetDllPath)
+
+          # Copy chrome++.ini nếu có trong repo
           $srcIni = "$env:GITHUB_WORKSPACE\chrome++.ini"
           if (Test-Path $srcIni) {
             Copy-Item -Path $srcIni -Destination "$applicationPath\chrome++.ini" -Force
             Write-Host "Copied config: chrome++.ini"
           }
 
+          # Giải nén chrome++ next lite và lấy version.dll (cùng các file phụ hợp lệ nếu có)
           Write-Host "Extracting $chromePlusAssetName..." -ForegroundColor Yellow
           $chromePlusExtractDir = "$tempDir\chromeplusplusnextlite"
           & "C:\Program Files\7-Zip\7z.exe" x $chromePlusZipPath "-o$chromePlusExtractDir" -y | Out-Null
 
-          $setdllFile = Get-ChildItem -Path $chromePlusExtractDir -Filter "setdll-x64.exe" -Recurse | Select-Object -First 1
           $versionDllFile = Get-ChildItem -Path $chromePlusExtractDir -Filter "version.dll" -Recurse | Select-Object -First 1
-
-          if ($setdllFile -and $versionDllFile) {
-            Copy-Item -Path $setdllFile.FullName -Destination "$applicationPath\setdll-x64.exe" -Force
-            Copy-Item -Path $versionDllFile.FullName -Destination "$applicationPath\version.dll" -Force
-          } else {
-            Write-Error "Could not find setdll-x64.exe or version.dll in $chromePlusAssetName!"
+          if (-not $versionDllFile) {
+            Write-Error "Could not find version.dll in $chromePlusAssetName!"
             exit 1
           }
 
-          Write-Host "Applying chrome++ next lite..." -ForegroundColor Yellow
+          Copy-Item -Path $versionDllFile.FullName -Destination "$applicationPath\version.dll" -Force
+          Write-Host "Copied version.dll from: $($versionDllFile.FullName)" -ForegroundColor Green
+
+          Get-ChildItem -Path $chromePlusExtractDir -Recurse -File | Where-Object {
+            $_.FullName -ne $versionDllFile.FullName -and
+            $_.Name -ne 'setdll-x64.exe' -and
+            $_.Extension -notin @('.zip', '.7z', '.bat', '.reg')
+          } | ForEach-Object {
+            Copy-Item -Path $_.FullName -Destination "$applicationPath\$($_.Name)" -Force
+            Write-Host "Copied extra file from archive: $($_.Name)" -ForegroundColor DarkGray
+          }
+
+          Copy-Item -Path $downloadedSetDllPath -Destination "$applicationPath\setdll-x64.exe" -Force
+
+          # Áp dụng setdll-x64.exe vào browser.exe
+          Write-Host "Applying chrome++ next lite with setdll-x64.exe..." -ForegroundColor Yellow
           Push-Location $applicationPath
           & ".\setdll-x64.exe" /d:version.dll browser.exe | Out-Null
           Pop-Location
 
+          # Copy toàn bộ sang thư mục portable
           Write-Host "Copying Cốc Cốc files to portable directory..." -ForegroundColor Yellow
           Copy-Item -Path "$applicationPath\*" -Destination $portablePath -Recurse -Force
 
+          # Dọn dẹp file tạm
           Remove-Item -Path $tempDir -Recurse -Force -ErrorAction SilentlyContinue
           Remove-Item -Path "$applicationPath\setdll-x64.exe", "$applicationPath\browser.exe~" -Force -ErrorAction SilentlyContinue
           Remove-Item -Path "$portablePath\setdll-x64.exe", "$portablePath\browser.exe~" -Force -ErrorAction SilentlyContinue
