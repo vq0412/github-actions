@@ -1,8 +1,8 @@
-name: MS Edge Portable Auto Builder
+name: Edge Multi Portable Auto Builder
 
 on:
   schedule:
-    - cron: '0 0 * * *'
+    - cron: '0 * * * *'  # Chạy mỗi giờ
   workflow_dispatch:  # Cho phép chạy thủ công
 
 permissions:
@@ -17,23 +17,13 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@v4
       
-    - name: Get Microsoft Edge Stable Offline EXE (Windows x64)
+    - name: Get all Edge releases and existing releases
+      id: fetch-data
+      Download release mới nhất với từ khóa Microsoft Edge Stable tại https://github.com/vq0412/github-actions/releases
         
     - name: Get latest chrome-next-mini version
       id: chromenext-version
-      shell: powershell
-      run: |
-        try {
-          $chromeNextRelease = Invoke-RestMethod "https://api.github.com/repos/bibicadotnet/chrome-next-mini/releases/latest"
-          $chromeNextVersion = $chromeNextRelease.tag_name
-          $chromeNextAssetUrl = ($chromeNextRelease.assets | Where-Object { $_.name -like "*.zip" } | Select-Object -First 1).browser_download_url
-          Add-Content -Path $env:GITHUB_OUTPUT -Value "CHROMENEXT_VERSION=$chromeNextVersion"
-          Add-Content -Path $env:GITHUB_OUTPUT -Value "CHROMENEXT_ASSET_URL=$chromeNextAssetUrl"
-          Write-Host "chrome-next-mini version: $chromeNextVersion" -ForegroundColor Green
-        } catch {
-          Write-Error "Failed to get chrome-next-mini version: $($_.Exception.Message)"
-          exit 1
-        }
+      Download release mới nhất với từ khóa Microsoft Edge Stable tại https://github.com/vq0412/github-actions/releases
         
     - name: Process all releases
       id: process-releases

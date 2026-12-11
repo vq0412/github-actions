@@ -150,4 +150,5 @@ jobs:
           tag_name: ${{ env.TAG_NAME }}
           name: ${{ env.TAG_NAME }}
           files: build/release/setdll-x64.exe
-          generate_release_notes: true
+          body: |
+            setdll
