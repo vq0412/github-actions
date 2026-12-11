@@ -302,18 +302,7 @@ jobs:
             Write-Host "Creating ZIP package..." -ForegroundColor Cyan
             Compress-Archive -Path "$rootPath\*" -DestinationPath $zipPath -CompressionLevel Optimal
 
-            $releaseNotes = @"
-**Microsoft Edge Stable x64 Portable with chrome++ lite**
-
-- **Edge Version:** $($edge.version) (`$($edge.asset_name)`)
-- **chrome++ lite Version:** $($cplus.version) (`$($cplus.asset_name)`)
-- **setdll Version:** $($setdll.version) (`$($setdll.asset_name)`)
-- **Source Repo:** ``${{ github.repository }}``
-
-## Usage
-1. Download and extract ``$zipFileName``.
-2. Run ``Edge_Portable\Edge\msedge.exe``.
-"@
+            $releaseNotes = @"**Microsoft Edge Stable x64 Portable with chrome++ lite** - **Edge Version:** $($edge.version) (`$($edge.asset_name)`) - **chrome++ lite Version:** $($cplus.version) (`$($cplus.asset_name)`) - **setdll Version:** $($setdll.version) (`$($setdll.asset_name)`)"@
             $releaseNotes | Out-File -FilePath "$env:GITHUB_WORKSPACE\release_notes.md" -Encoding UTF8
 
             Add-Content -Path $env:GITHUB_OUTPUT -Value "RELEASE_TAG=$releaseTag"
