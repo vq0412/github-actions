@@ -1,8 +1,8 @@
-name: Edge Portable Auto Builder
+name: Build Microsoft Edge Portable
 
 on:
   schedule:
-    - cron: '0 * * * *'  # Chạy mỗi giờ
+    - cron: '0 0 * * *'  # Chạy mỗi giờ
   workflow_dispatch:  # Cho phép chạy thủ công
 
 permissions:
@@ -204,7 +204,9 @@ jobs:
             $releaseTag = "portable-edge-$($edge.version)"
             $releaseTitle = "Portable Edge $($edge.version)"
             $zipFileName = "$releaseTag.zip"
+            $sevenZipFileName = "$releaseTag.7z"
             $zipPath = "$env:GITHUB_WORKSPACE\$zipFileName"
+            $sevenZipOutPath = "$env:GITHUB_WORKSPACE\$sevenZipFileName"
 
             Write-Host "=== BUILDING: $releaseTag ===" -ForegroundColor Green
 
@@ -218,6 +220,7 @@ jobs:
             if (Test-Path $tempDir) { Remove-Item $tempDir -Recurse -Force }
             if (Test-Path $rootPath) { Remove-Item $rootPath -Recurse -Force }
             if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+            if (Test-Path $sevenZipOutPath) { Remove-Item $sevenZipOutPath -Force }
 
             New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
             New-Item -ItemType Directory -Path $portablePath -Force | Out-Null
@@ -320,31 +323,32 @@ jobs:
             Write-Host "Creating ZIP package..." -ForegroundColor Cyan
             Compress-Archive -Path "$rootPath\*" -DestinationPath $zipPath -CompressionLevel Optimal
 
+            Write-Host "Creating 7Z package..." -ForegroundColor Cyan
+            Push-Location $rootPath
+            & $sevenZipPath a -t7z -mx=7 $sevenZipOutPath * | Out-Null
+            Pop-Location
+            if (-not (Test-Path $sevenZipOutPath)) {
+              throw "Khong tao duoc file nen 7z tai $sevenZipOutPath."
+            }
+
             $notesLines = @(
-              "**Microsoft Edge x64 Portable with chrome++-next-lite**",
-              "",
-              "- **Edge Version:** $($edge.version) ($($edge.asset_name))",
-              "- **chrome++-next-lite Version:** $($cnextLite.version) ($($cnextLite.asset_name))",
-              "- **setdll Version:** $($setdll.version) ($($setdll.asset_name))",
-              "- **Source Repo:** $env:REPO_NAME",
-              "",
-              "## Usage",
-              "1. Download and extract $zipFileName.",
-              "2. Run Edge_Portable\Edge\msedge.exe."
+              "**Microsoft Edge x64 Portable with chrome++-next-lite**"
             )
             ($notesLines -join "`r`n") | Out-File -FilePath "$env:GITHUB_WORKSPACE\release_notes.md" -Encoding UTF8
 
             Add-Content -Path $env:GITHUB_OUTPUT -Value "RELEASE_TAG=$releaseTag"
             Add-Content -Path $env:GITHUB_OUTPUT -Value "RELEASE_TITLE=$releaseTitle"
             Add-Content -Path $env:GITHUB_OUTPUT -Value "ZIP_PATH=$zipPath"
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "SEVENZIP_PATH=$sevenZipOutPath"
 
             Remove-Item $rootPath -Recurse -Force -ErrorAction SilentlyContinue
             Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue
-            Write-Host "Package ready at: $zipPath" -ForegroundColor Green
+            Write-Host "Packages ready: $zipPath and $sevenZipOutPath" -ForegroundColor Green
 
           } catch {
             Write-Error "Build failed: $($_.Exception.Message)"
             if (Test-Path $zipPath) { Remove-Item $zipPath -Force -ErrorAction SilentlyContinue }
+            if (Test-Path $sevenZipOutPath) { Remove-Item $sevenZipOutPath -Force -ErrorAction SilentlyContinue }
             if (Test-Path $rootPath) { Remove-Item $rootPath -Recurse -Force -ErrorAction SilentlyContinue }
             if (Test-Path $tempDir) { Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue }
             exit 1
@@ -357,4 +361,6 @@ jobs:
           tag_name: ${{ steps.build-package.outputs.RELEASE_TAG }}
           name: ${{ steps.build-package.outputs.RELEASE_TITLE }}
           body_path: release_notes.md
-          files: ${{ steps.build-package.outputs.ZIP_PATH }}
+          files: |
+            ${{ steps.build-package.outputs.ZIP_PATH }}
+            ${{ steps.build-package.outputs.SEVENZIP_PATH }}
