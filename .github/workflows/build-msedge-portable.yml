@@ -365,19 +365,7 @@ jobs:
             }
 
             $notesLines = @(
-              "**Microsoft Edge x64 Portable with chrome++-next-lite**",
-              "",
-              "- **Edge Version:** $($edge.version)",
-              "- **Offline Installer:** $($edge.asset_name)",
-              "- **SHA-256:** $($edge.sha256)",
-              "- **chrome++-next-lite Version:** $($cnextLite.version) ($($cnextLite.asset_name))",
-              "- **setdll Version:** $($setdll.version) ($($setdll.asset_name))",
-              "- **Source Repo:** $env:REPO_NAME",
-              "",
-              "## Assets",
-              "- $zipFileName (Portable ZIP)",
-              "- $sevenZipFileName (Portable 7Z)",
-              "- $($edge.asset_name) (Official Offline EXE Installer)"
+              "**msedge**"
             )
             ($notesLines -join "`r`n") | Out-File -FilePath "$env:GITHUB_WORKSPACE\release_notes.md" -Encoding UTF8
 
