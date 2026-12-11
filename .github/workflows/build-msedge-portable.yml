@@ -1,0 +1,342 @@
+name: Edge Portable Auto Builder
+
+on:
+  schedule:
+    - cron: '0 0 * * *'  # Chạy mỗi giờ
+  workflow_dispatch:  # Cho phép chạy thủ công
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  check-and-build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch releases and check if Edge version is newer
+        id: fetch-data
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          try {
+            $headers = @{
+              'Authorization' = "token $env:GH_TOKEN"
+              'Accept'        = 'application/vnd.github.v3+json'
+            }
+
+            Write-Host "=== FETCHING RELEASES FROM ${{ github.repository }} ===" -ForegroundColor Yellow
+            $allReleases = @()
+            $page = 1
+            do {
+              Write-Host "Fetching releases page $page..." -ForegroundColor Cyan
+              $pageReleases = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/releases?page=$page&per_page=100" -Headers $headers -ErrorAction Stop
+              if ($pageReleases.Count -gt 0) {
+                $allReleases += $pageReleases
+                $page++
+              }
+            } while ($pageReleases.Count -eq 100)
+
+            Write-Host "Total releases fetched: $($allReleases.Count)" -ForegroundColor Green
+
+            # 1. Tìm phiên bản MS Edge cao nhất đã có trong các release portable (tag dạng portable-edge-<version>)
+            $latestExistingEdgeVer = $null
+            $latestExistingEdgeTag = $null
+
+            foreach ($r in $allReleases) {
+              if ($r.tag_name -match '^portable-edge-(\d+\.\d+\.\d+\.\d+)$') {
+                $candidateVer = [version]$matches[1]
+                if ($null -eq $latestExistingEdgeVer -or $candidateVer -gt $latestExistingEdgeVer) {
+                  $latestExistingEdgeVer = $candidateVer
+                  $latestExistingEdgeTag = $r.tag_name
+                }
+              }
+            }
+
+            # 2. Tìm asset mới nhất khớp từ khóa "msedge-stable-win-x64"
+            $edgeMatch = $null
+            foreach ($rel in $allReleases) {
+              if ($rel.tag_name -match '^portable-edge-') { continue }
+              $asset = $rel.assets | Where-Object { $_.name -like "*msedge-stable-win-x64*" } | Select-Object -First 1
+              if ($asset) {
+                $ver = $null
+                if ($asset.name -match '(\d+\.\d+\.\d+\.\d+)') {
+                  $ver = $matches[1]
+                } elseif ($rel.tag_name -match '(\d+\.\d+\.\d+\.\d+)') {
+                  $ver = $matches[1]
+                } else {
+                  throw "Không bóc tách được số phiên bản (dạng x.y.z.w) từ asset '$($asset.name)' hoặc tag '$($rel.tag_name)'."
+                }
+
+                $edgeMatch = @{
+                  release_tag = $rel.tag_name
+                  version     = $ver
+                  asset_name  = $asset.name
+                  asset_url   = $asset.browser_download_url
+                }
+                break
+              }
+            }
+
+            if (-not $edgeMatch) {
+              throw "Không tìm thấy asset nào khớp với từ khóa 'msedge-stable-win-x64' trong ${{ github.repository }}."
+            }
+
+            $incomingEdgeVer = [version]$edgeMatch.version
+            Write-Host "Latest source MS Edge version : $incomingEdgeVer ($($edgeMatch.asset_name))" -ForegroundColor Cyan
+
+            if ($null -ne $latestExistingEdgeVer) {
+              Write-Host "Latest existing portable Edge : $latestExistingEdgeVer ($latestExistingEdgeTag)" -ForegroundColor Cyan
+
+              if ($incomingEdgeVer -le $latestExistingEdgeVer) {
+                Write-Host "Phiên bản MS Edge mới nhất ($incomingEdgeVer) KHÔNG mới hơn phiên bản portable hiện tại ($latestExistingEdgeVer). Dừng workflow." -ForegroundColor Yellow
+                Add-Content -Path $env:GITHUB_OUTPUT -Value "IS_NEWER=false"
+                exit 0
+              }
+            } else {
+              Write-Host "Chưa có release portable-edge nào trước đó. Sẽ tiến hành build phiên bản $incomingEdgeVer." -ForegroundColor Cyan
+            }
+
+            # 3. Tìm asset mới nhất khớp từ khóa "chromepluspluslite"
+            $chromePlusMatch = $null
+            foreach ($rel in $allReleases) {
+              if ($rel.tag_name -match '^portable-edge-') { continue }
+              $asset = $rel.assets | Where-Object { $_.name -like "*chromepluspluslite*" } | Select-Object -First 1
+              if ($asset) {
+                $ver = $rel.tag_name
+                if ($asset.name -match 'v?(\d+(?:\.\d+)+)') {
+                  $ver = $matches[1]
+                } elseif ($rel.tag_name -match 'v?(\d+(?:\.\d+)+)') {
+                  $ver = $matches[1]
+                }
+
+                $chromePlusMatch = @{
+                  release_tag = $rel.tag_name
+                  version     = $ver
+                  asset_name  = $asset.name
+                  asset_url   = $asset.browser_download_url
+                }
+                break
+              }
+            }
+
+            if (-not $chromePlusMatch) {
+              throw "Không tìm thấy asset nào khớp với từ khóa 'chromepluspluslite' trong ${{ github.repository }}."
+            }
+
+            # 4. Tìm asset mới nhất khớp từ khóa "setdll"
+            $setdllMatch = $null
+            foreach ($rel in $allReleases) {
+              if ($rel.tag_name -match '^portable-edge-') { continue }
+              $asset = $rel.assets | Where-Object { $_.name -like "*setdll*" } | Select-Object -First 1
+              if ($asset) {
+                $ver = $rel.tag_name
+                if ($asset.name -match 'v?(\d+(?:\.\d+)+)') {
+                  $ver = $matches[1]
+                } elseif ($rel.tag_name -match 'v?(\d+(?:\.\d+)+)') {
+                  $ver = $matches[1]
+                }
+
+                $setdllMatch = @{
+                  release_tag = $rel.tag_name
+                  version     = $ver
+                  asset_name  = $asset.name
+                  asset_url   = $asset.browser_download_url
+                }
+                break
+              }
+            }
+
+            if (-not $setdllMatch) {
+              throw "Không tìm thấy asset nào khớp với từ khóa 'setdll' trong ${{ github.repository }}."
+            }
+
+            Write-Host "Found chrome++ lite: $($chromePlusMatch.asset_name) (ver: $($chromePlusMatch.version))" -ForegroundColor Cyan
+            Write-Host "Found setdll: $($setdllMatch.asset_name) (ver: $($setdllMatch.version))" -ForegroundColor Cyan
+
+            @{
+              edge             = $edgeMatch
+              chrome_plus_lite = $chromePlusMatch
+              setdll           = $setdllMatch
+            } | ConvertTo-Json -Depth 10 | Out-File -FilePath "build_manifest.json" -Encoding UTF8
+
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "IS_NEWER=true"
+
+          } catch {
+            Write-Error "Fetch failed: $($_.Exception.Message)"
+            exit 1
+          }
+
+      - name: Build Edge Portable package
+        id: build-package
+        if: steps.fetch-data.outputs.IS_NEWER == 'true'
+        shell: powershell
+        run: |
+          try {
+            $manifest = Get-Content "build_manifest.json" -Raw | ConvertFrom-Json
+            $edge = $manifest.edge
+            $cplus = $manifest.chrome_plus_lite
+            $setdll = $manifest.setdll
+
+            $releaseTag = "portable-edge-$($edge.version)"
+            $releaseTitle = "Portable Edge $($edge.version)"
+            $zipFileName = "$releaseTag.zip"
+            $zipPath = "$env:GITHUB_WORKSPACE\$zipFileName"
+
+            Write-Host "=== BUILDING: $releaseTag ===" -ForegroundColor Green
+
+            Stop-Process -Name msedge,MicrosoftEdgeUpdate,edgeupdate,edgeupdatem,MicrosoftEdgeSetup -Force -ErrorAction SilentlyContinue
+
+            $rootPath = "$env:GITHUB_WORKSPACE\build_output_$releaseTag"
+            $portablePath = "$rootPath\Edge_Portable"
+            $edgePath = "$portablePath\Edge"
+            $tempDir = "$env:TEMP\EdgePortableBuild_$($edge.version)"
+
+            if (Test-Path $tempDir) { Remove-Item $tempDir -Recurse -Force }
+            if (Test-Path $rootPath) { Remove-Item $rootPath -Recurse -Force }
+            if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+
+            New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+            New-Item -ItemType Directory -Path $portablePath -Force | Out-Null
+            New-Item -ItemType Directory -Path $edgePath -Force | Out-Null
+
+            Write-Host "Downloading assets..." -ForegroundColor Cyan
+            $webClient = New-Object System.Net.WebClient
+            $edgeArchivePath = "$tempDir\$($edge.asset_name)"
+            $cplusArchivePath = "$tempDir\$($cplus.asset_name)"
+            $setdllDownloadPath = "$tempDir\$($setdll.asset_name)"
+            $sevenZipPath = "$tempDir\7zr.exe"
+
+            $webClient.DownloadFile($edge.asset_url, $edgeArchivePath)
+            $webClient.DownloadFile($cplus.asset_url, $cplusArchivePath)
+            $webClient.DownloadFile($setdll.asset_url, $setdllDownloadPath)
+            $webClient.DownloadFile("https://www.7-zip.org/a/7zr.exe", $sevenZipPath)
+
+            Write-Host "Extracting MS Edge archive..." -ForegroundColor Cyan
+            $edgeExtractDir = "$tempDir\edge_extract"
+            & $sevenZipPath x $edgeArchivePath "-o$edgeExtractDir" -y | Out-Null
+
+            $msedge7z = Get-ChildItem -Path $edgeExtractDir -Filter "MSEDGE.7z" -Recurse | Select-Object -First 1
+            $msedgeSourceDir = $edgeExtractDir
+            if ($msedge7z) {
+              $msedge7zDir = "$tempDir\msedge_7z"
+              & $sevenZipPath x $msedge7z.FullName "-o$msedge7zDir" -y | Out-Null
+              $msedgeSourceDir = $msedge7zDir
+            }
+
+            $versionFolder = Get-ChildItem -Path $msedgeSourceDir -Directory -Recurse |
+              Where-Object { $_.Name -match "^\d+\.\d+\.\d+\.\d+$" } |
+              Select-Object -First 1
+
+            if ($versionFolder) {
+              Copy-Item $versionFolder.FullName "$edgePath\$($versionFolder.Name)" -Recurse -Force
+            }
+
+            $msedgeExe = Get-ChildItem -Path $msedgeSourceDir -Filter "msedge.exe" -Recurse | Select-Object -First 1
+            if (-not $msedgeExe) {
+              throw "Không tìm thấy msedge.exe sau khi giải nén gói Edge."
+            }
+            Copy-Item $msedgeExe.FullName "$edgePath\msedge.exe" -Force
+
+            Write-Host "Extracting chrome++ lite archive..." -ForegroundColor Cyan
+            $cplusExtractDir = "$tempDir\cplus_extract"
+            if ($cplus.asset_name -like "*.7z") {
+              & $sevenZipPath x $cplusArchivePath "-o$cplusExtractDir" -y | Out-Null
+            } else {
+              Expand-Archive -Path $cplusArchivePath -DestinationPath $cplusExtractDir -Force
+            }
+
+            $iniFile = Get-ChildItem -Path $cplusExtractDir -Filter "chrome++.ini" -Recurse | Select-Object -ExpandProperty FullName -First 1
+            $dllFile = Get-ChildItem -Path $cplusExtractDir -Filter "version.dll" -Recurse | Select-Object -ExpandProperty FullName -First 1
+
+            if ($iniFile) { Copy-Item $iniFile "$edgePath\chrome++.ini" -Force }
+            if ($dllFile) { Copy-Item $dllFile "$edgePath\version.dll" -Force }
+
+            # Ghi đè chrome++.ini tùy chỉnh nếu có sẵn trong repo
+            if (Test-Path "$env:GITHUB_WORKSPACE\chrome++.ini") {
+              Copy-Item "$env:GITHUB_WORKSPACE\chrome++.ini" "$edgePath\chrome++.ini" -Force
+              Write-Host "Applied custom chrome++.ini from repository." -ForegroundColor Cyan
+            }
+
+            Write-Host "Preparing setdll-x64.exe..." -ForegroundColor Cyan
+            $setdllExePath = "$edgePath\setdll-x64.exe"
+            if ($setdll.asset_name -like "*.exe") {
+              Copy-Item $setdllDownloadPath $setdllExePath -Force
+            } elseif ($setdll.asset_name -like "*.7z") {
+              $setdllExtractDir = "$tempDir\setdll_extract"
+              & $sevenZipPath x $setdllDownloadPath "-o$setdllExtractDir" -y | Out-Null
+              $foundSetdll = Get-ChildItem -Path $setdllExtractDir -Filter "setdll-x64.exe" -Recurse | Select-Object -First 1
+              if (-not $foundSetdll) {
+                $foundSetdll = Get-ChildItem -Path $setdllExtractDir -Filter "*.exe" -Recurse | Select-Object -First 1
+              }
+              if (-not $foundSetdll) {
+                throw "Không tìm thấy file .exe bên trong gói setdll."
+              }
+              Copy-Item $foundSetdll.FullName $setdllExePath -Force
+            } else {
+              $setdllExtractDir = "$tempDir\setdll_extract"
+              Expand-Archive -Path $setdllDownloadPath -DestinationPath $setdllExtractDir -Force
+              $foundSetdll = Get-ChildItem -Path $setdllExtractDir -Filter "setdll-x64.exe" -Recurse | Select-Object -First 1
+              if (-not $foundSetdll) {
+                $foundSetdll = Get-ChildItem -Path $setdllExtractDir -Filter "*.exe" -Recurse | Select-Object -First 1
+              }
+              if (-not $foundSetdll) {
+                throw "Không tìm thấy file .exe bên trong gói setdll."
+              }
+              Copy-Item $foundSetdll.FullName $setdllExePath -Force
+            }
+
+            if (Test-Path $setdllExePath) {
+              Write-Host "Patching msedge.exe with setdll-x64.exe..." -ForegroundColor Cyan
+              Push-Location $edgePath
+              & ".\setdll-x64.exe" /d:version.dll msedge.exe | Out-Null
+              Pop-Location
+              Remove-Item $setdllExePath -Force -ErrorAction SilentlyContinue
+              Remove-Item "$edgePath\msedge.exe~" -Force -ErrorAction SilentlyContinue
+            }
+
+            Write-Host "Creating ZIP package..." -ForegroundColor Cyan
+            Compress-Archive -Path "$rootPath\*" -DestinationPath $zipPath -CompressionLevel Optimal
+
+            $releaseNotes = @"
+**Microsoft Edge Stable x64 Portable with chrome++ lite**
+
+- **Edge Version:** $($edge.version) (`$($edge.asset_name)`)
+- **chrome++ lite Version:** $($cplus.version) (`$($cplus.asset_name)`)
+- **setdll Version:** $($setdll.version) (`$($setdll.asset_name)`)
+- **Source Repo:** ``${{ github.repository }}``
+
+## Usage
+1. Download and extract ``$zipFileName``.
+2. Run ``Edge_Portable\Edge\msedge.exe``.
+"@
+            $releaseNotes | Out-File -FilePath "$env:GITHUB_WORKSPACE\release_notes.md" -Encoding UTF8
+
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "RELEASE_TAG=$releaseTag"
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "RELEASE_TITLE=$releaseTitle"
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "ZIP_PATH=$zipPath"
+
+            Remove-Item $rootPath -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Host "Package ready at: $zipPath" -ForegroundColor Green
+
+          } catch {
+            Write-Error "Build failed: $($_.Exception.Message)"
+            if (Test-Path $zipPath) { Remove-Item $zipPath -Force -ErrorAction SilentlyContinue }
+            if (Test-Path $rootPath) { Remove-Item $rootPath -Recurse -Force -ErrorAction SilentlyContinue }
+            if (Test-Path $tempDir) { Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue }
+            exit 1
+          }
+
+      - name: Create GitHub Release
+        if: steps.fetch-data.outputs.IS_NEWER == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.build-package.outputs.RELEASE_TAG }}
+          name: ${{ steps.build-package.outputs.RELEASE_TITLE }}
+          body_path: release_notes.md
+          files: ${{ steps.build-package.outputs.ZIP_PATH }}
