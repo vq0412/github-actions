@@ -2,8 +2,8 @@ name: Build Microsoft Edge Portable
 
 on:
   schedule:
-    - cron: '0 0 * * *'  # Chạy mỗi giờ
-  workflow_dispatch:  # Cho phép chạy thủ công
+    - cron: '0 0 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -17,7 +17,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Fetch releases and check if Edge version is newer
+      - name: Query Edge CDP API, check version, and fetch helper assets
         id: fetch-data
         shell: powershell
         env:
@@ -30,11 +30,79 @@ jobs:
               'Accept'        = 'application/vnd.github.v3+json'
             }
 
-            Write-Host "=== FETCHING RELEASES FROM $env:REPO_NAME ===" -ForegroundColor Yellow
+            # 1. Lay phien ban MS Edge moi nhat va thong tin file offline EXE qua CDP API
+            Write-Host "=== QUERYING EDGE CDP API ===" -ForegroundColor Yellow
+            $appId = "msedge-stable-win-x64"
+            $ua = "Microsoft Edge Update/1.3.183.29;winhttp"
+            $cdpHeaders = @{
+              'User-Agent'   = $ua
+              'Content-Type' = 'application/json'
+            }
+
+            $selectBody = '{"targetingAttributes":{"IsInternalUser":true,"Updater":"MicrosoftEdgeUpdate","UpdaterVersion":"1.3.183.29"}}'
+            $selectResp = Invoke-RestMethod -Uri "https://msedge.api.cdp.microsoft.com/api/v2/contents/Browser/namespaces/Default/names/$appId/versions/latest?action=select" -Method POST -Headers $cdpHeaders -Body $selectBody -ErrorAction Stop
+            $edgeVersionStr = $selectResp.ContentId.Version
+            if ([string]::IsNullOrWhiteSpace($edgeVersionStr)) {
+              throw "Khong lay duoc Version tu Edge CDP API."
+            }
+
+            $filesResp = Invoke-RestMethod -Uri "https://msedge.api.cdp.microsoft.com/api/v1.1/internal/contents/Browser/namespaces/Default/names/$appId/versions/$edgeVersionStr/files?action=GenerateDownloadInfo" -Method POST -Headers @{ 'User-Agent' = $ua } -ErrorAction Stop
+            $filesArray = @($filesResp)
+
+            $exeCandidates = @($filesArray | Where-Object {
+              ($_.Url -and ($_.Url -match '\.exe(\?|$)')) -or ($_.FileId -and ($_.FileId -match '\.exe$'))
+            })
+            if ($exeCandidates.Count -gt 0) {
+              $chosenFile = ($exeCandidates | Sort-Object { [int64]($_.SizeInBytes) } -Descending | Select-Object -First 1)
+            } else {
+              $chosenFile = ($filesArray | Sort-Object { [int64]($_.SizeInBytes) } -Descending | Select-Object -First 1)
+            }
+
+            if (-not $chosenFile -or [string]::IsNullOrWhiteSpace($chosenFile.Url)) {
+              throw "Khong tim thay thong tin file tải xuong tu Edge CDP API."
+            }
+
+            $downloadUrl = $chosenFile.Url -replace '^http://msedge\.b', 'https://msedge.sb'
+            $fileName = if (-not [string]::IsNullOrWhiteSpace($chosenFile.FileId)) {
+              [string]$chosenFile.FileId
+            } else {
+              [System.IO.Path]::GetFileName(([uri]$downloadUrl).AbsolutePath)
+            }
+            if ($fileName -notmatch '\.exe$') {
+              $fileName = "$fileName.exe"
+            }
+
+            $sha256Hex = ""
+            if ($chosenFile.Hashes -and -not [string]::IsNullOrWhiteSpace($chosenFile.Hashes.Sha256)) {
+              $rawSha = [string]$chosenFile.Hashes.Sha256
+              if ($rawSha.Length -eq 64 -and $rawSha -match '^[0-9a-fA-F]{64}$') {
+                $sha256Hex = $rawSha.ToLowerInvariant()
+              } else {
+                try {
+                  $bytes = [System.Convert]::FromBase64String($rawSha)
+                  $sha256Hex = ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+                } catch {
+                  $sha256Hex = ""
+                }
+              }
+            }
+
+            $edgeMatch = @{
+              version    = $edgeVersionStr
+              asset_name = $fileName
+              asset_url  = $downloadUrl
+              size_bytes = [int64]($chosenFile.SizeInBytes)
+              sha256     = $sha256Hex
+            }
+
+            $incomingEdgeVer = [version]$edgeMatch.version
+            Write-Host "Latest CDP MS Edge version : $incomingEdgeVer ($($edgeMatch.asset_name))" -ForegroundColor Cyan
+
+            # 2. Lay danh sach releases hien co de so sanh phien ban portable va tim chrome++-next-lite + setdll
+            Write-Host "`n=== FETCHING RELEASES FROM $env:REPO_NAME ===" -ForegroundColor Yellow
             $allReleases = @()
             $page = 1
             do {
-              Write-Host "Fetching releases page $page..." -ForegroundColor Cyan
               $pageReleases = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:REPO_NAME/releases?page=$page&per_page=100" -Headers $headers -ErrorAction Stop
               if ($pageReleases.Count -gt 0) {
                 $allReleases += $pageReleases
@@ -42,12 +110,8 @@ jobs:
               }
             } while ($pageReleases.Count -eq 100)
 
-            Write-Host "Total releases fetched: $($allReleases.Count)" -ForegroundColor Green
-
-            # 1. Tim phien ban MS Edge cao nhat da co trong cac release portable (tag dang portable-edge-<version>)
             $latestExistingEdgeVer = $null
             $latestExistingEdgeTag = $null
-
             foreach ($r in $allReleases) {
               if ($r.tag_name -match '^portable-edge-(\d+\.\d+\.\d+\.\d+)$') {
                 $candidateVer = [version]$matches[1]
@@ -58,43 +122,8 @@ jobs:
               }
             }
 
-            # 2. Tim asset moi nhat khop dang MicrosoftEdge_X64_*.exe
-            $edgeMatch = $null
-            foreach ($rel in $allReleases) {
-              if ($rel.tag_name -match '^portable-edge-') { continue }
-              $asset = $rel.assets | Where-Object { $_.name -like "MicrosoftEdge_X64_*.exe" } | Select-Object -First 1
-              if ($asset) {
-                $ver = $null
-                if ($asset.name -match 'MicrosoftEdge_X64_(\d+\.\d+\.\d+\.\d+)\.exe$') {
-                  $ver = $matches[1]
-                } elseif ($asset.name -match '(\d+\.\d+\.\d+\.\d+)') {
-                  $ver = $matches[1]
-                } elseif ($rel.tag_name -match '(\d+\.\d+\.\d+\.\d+)') {
-                  $ver = $matches[1]
-                } else {
-                  throw "Khong boc tach duoc so phien ban tu asset '$($asset.name)' hoac tag '$($rel.tag_name)'."
-                }
-
-                $edgeMatch = @{
-                  release_tag = $rel.tag_name
-                  version     = $ver
-                  asset_name  = $asset.name
-                  asset_url   = $asset.browser_download_url
-                }
-                break
-              }
-            }
-
-            if (-not $edgeMatch) {
-              throw "Khong tim thay asset nao khop dang 'MicrosoftEdge_X64_*.exe' trong $env:REPO_NAME."
-            }
-
-            $incomingEdgeVer = [version]$edgeMatch.version
-            Write-Host "Latest source MS Edge version : $incomingEdgeVer ($($edgeMatch.asset_name))" -ForegroundColor Cyan
-
             if ($null -ne $latestExistingEdgeVer) {
               Write-Host "Latest existing portable Edge : $latestExistingEdgeVer ($latestExistingEdgeTag)" -ForegroundColor Cyan
-
               if ($incomingEdgeVer -le $latestExistingEdgeVer) {
                 Write-Host "Phien ban MS Edge moi nhat ($incomingEdgeVer) KHONG moi hon phien ban portable hien tai ($latestExistingEdgeVer). Dung workflow." -ForegroundColor Yellow
                 Add-Content -Path $env:GITHUB_OUTPUT -Value "IS_NEWER=false"
@@ -104,7 +133,7 @@ jobs:
               Write-Host "Chua co release portable-edge nao truoc do. Se tien hanh build phien ban $incomingEdgeVer." -ForegroundColor Cyan
             }
 
-            # 3. Tim asset moi nhat cho chromeplusplusnextlite (vi du: chrome++-next-lite-x64-926bb80.zip)
+            # 3. Tim asset chromeplusplusnextlite (vi du: chrome++-next-lite-x64-926bb80.zip)
             $chromeNextLiteMatch = $null
             $cnextLitePatterns = @(
               "*chrome++-next-lite*",
@@ -112,23 +141,17 @@ jobs:
               "*chromeplusplusnextlite*",
               "*chrome++*next*lite*"
             )
-
             foreach ($pattern in $cnextLitePatterns) {
               foreach ($rel in $allReleases) {
                 if ($rel.tag_name -match '^portable-edge-') { continue }
                 $asset = $rel.assets | Where-Object { $_.name -like $pattern } | Select-Object -First 1
                 if ($asset) {
-                  $ver = "latest"
+                  $ver = $rel.tag_name
                   if ($asset.name -match 'chrome\+\+-next-lite-[^-]+-([a-zA-Z0-9]+)\.(?:zip|7z)$') {
                     $ver = $matches[1]
                   } elseif ($asset.name -match 'v?(\d+(?:\.\d+)+)') {
                     $ver = $matches[1]
-                  } elseif ($rel.tag_name -match 'v?(\d+(?:\.\d+)+)') {
-                    $ver = $matches[1]
-                  } else {
-                    $ver = $rel.tag_name
                   }
-
                   $chromeNextLiteMatch = @{
                     release_tag = $rel.tag_name
                     version     = $ver
@@ -140,12 +163,11 @@ jobs:
               }
               if ($chromeNextLiteMatch) { break }
             }
-
             if (-not $chromeNextLiteMatch) {
               throw "Khong tim thay asset nao cho chromeplusplusnextlite trong $env:REPO_NAME."
             }
 
-            # 4. Tim asset moi nhat khop tu khoa "setdll"
+            # 4. Tim asset setdll
             $setdllMatch = $null
             foreach ($rel in $allReleases) {
               if ($rel.tag_name -match '^portable-edge-') { continue }
@@ -154,10 +176,7 @@ jobs:
                 $ver = $rel.tag_name
                 if ($asset.name -match 'v?(\d+(?:\.\d+)+)') {
                   $ver = $matches[1]
-                } elseif ($rel.tag_name -match 'v?(\d+(?:\.\d+)+)') {
-                  $ver = $matches[1]
                 }
-
                 $setdllMatch = @{
                   release_tag = $rel.tag_name
                   version     = $ver
@@ -167,7 +186,6 @@ jobs:
                 break
               }
             }
-
             if (-not $setdllMatch) {
               throw "Khong tim thay asset nao khop voi tu khoa 'setdll' trong $env:REPO_NAME."
             }
@@ -176,9 +194,9 @@ jobs:
             Write-Host "Found setdll: $($setdllMatch.asset_name) (ver: $($setdllMatch.version))" -ForegroundColor Cyan
 
             @{
-              edge                     = $edgeMatch
-              chrome_plus_next_lite    = $chromeNextLiteMatch
-              setdll                   = $setdllMatch
+              edge                  = $edgeMatch
+              chrome_plus_next_lite = $chromeNextLiteMatch
+              setdll                = $setdllMatch
             } | ConvertTo-Json -Depth 10 | Out-File -FilePath "build_manifest.json" -Encoding UTF8
 
             Add-Content -Path $env:GITHUB_OUTPUT -Value "IS_NEWER=true"
@@ -188,7 +206,7 @@ jobs:
             exit 1
           }
 
-      - name: Build Edge Portable package
+      - name: Build Edge Portable package and keep offline EXE
         id: build-package
         if: steps.fetch-data.outputs.IS_NEWER == 'true'
         shell: powershell
@@ -207,6 +225,7 @@ jobs:
             $sevenZipFileName = "$releaseTag.7z"
             $zipPath = "$env:GITHUB_WORKSPACE\$zipFileName"
             $sevenZipOutPath = "$env:GITHUB_WORKSPACE\$sevenZipFileName"
+            $offlineExeOutPath = "$env:GITHUB_WORKSPACE\$($edge.asset_name)"
 
             Write-Host "=== BUILDING: $releaseTag ===" -ForegroundColor Green
 
@@ -221,6 +240,7 @@ jobs:
             if (Test-Path $rootPath) { Remove-Item $rootPath -Recurse -Force }
             if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
             if (Test-Path $sevenZipOutPath) { Remove-Item $sevenZipOutPath -Force }
+            if (Test-Path $offlineExeOutPath) { Remove-Item $offlineExeOutPath -Force }
 
             New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
             New-Item -ItemType Directory -Path $portablePath -Force | Out-Null
@@ -238,7 +258,19 @@ jobs:
             $webClient.DownloadFile($setdll.asset_url, $setdllDownloadPath)
             $webClient.DownloadFile("https://www.7-zip.org/a/7zr.exe", $sevenZipPath)
 
-            Write-Host "Extracting MicrosoftEdge_X64 installer..." -ForegroundColor Cyan
+            if (-not [string]::IsNullOrWhiteSpace($edge.sha256)) {
+              Write-Host "Verifying SHA-256 for $($edge.asset_name)..." -ForegroundColor Cyan
+              $actualSha = (Get-FileHash -Path $edgeArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($actualSha -ne $edge.sha256.ToLowerInvariant()) {
+                throw "SHA-256 khong khop! Expected: $($edge.sha256), Actual: $actualSha"
+              }
+              Write-Host "SHA-256 khop hoan toan." -ForegroundColor Green
+            }
+
+            # Luu ban sao file offline EXE de dinh kem vao Release
+            Copy-Item $edgeArchivePath $offlineExeOutPath -Force
+
+            Write-Host "Extracting Microsoft Edge offline installer..." -ForegroundColor Cyan
             $edgeExtractDir = "$tempDir\edge_extract"
             & $sevenZipPath x $edgeArchivePath "-o$edgeExtractDir" -y | Out-Null
 
@@ -332,7 +364,19 @@ jobs:
             }
 
             $notesLines = @(
-              "**Microsoft Edge x64 Portable**"
+              "**Microsoft Edge x64 Portable with chrome++-next-lite**",
+              "",
+              "- **Edge Version:** $($edge.version)",
+              "- **Offline Installer:** $($edge.asset_name)",
+              "- **SHA-256:** $($edge.sha256)",
+              "- **chrome++-next-lite Version:** $($cnextLite.version) ($($cnextLite.asset_name))",
+              "- **setdll Version:** $($setdll.version) ($($setdll.asset_name))",
+              "- **Source Repo:** $env:REPO_NAME",
+              "",
+              "## Assets",
+              "- $zipFileName (Portable ZIP)",
+              "- $sevenZipFileName (Portable 7Z)",
+              "- $($edge.asset_name) (Official Offline EXE Installer)"
             )
             ($notesLines -join "`r`n") | Out-File -FilePath "$env:GITHUB_WORKSPACE\release_notes.md" -Encoding UTF8
 
@@ -340,15 +384,17 @@ jobs:
             Add-Content -Path $env:GITHUB_OUTPUT -Value "RELEASE_TITLE=$releaseTitle"
             Add-Content -Path $env:GITHUB_OUTPUT -Value "ZIP_PATH=$zipPath"
             Add-Content -Path $env:GITHUB_OUTPUT -Value "SEVENZIP_PATH=$sevenZipOutPath"
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "OFFLINE_EXE_PATH=$offlineExeOutPath"
 
             Remove-Item $rootPath -Recurse -Force -ErrorAction SilentlyContinue
             Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue
-            Write-Host "Packages ready: $zipPath and $sevenZipOutPath" -ForegroundColor Green
+            Write-Host "Packages ready: $zipPath, $sevenZipOutPath, $offlineExeOutPath" -ForegroundColor Green
 
           } catch {
             Write-Error "Build failed: $($_.Exception.Message)"
             if (Test-Path $zipPath) { Remove-Item $zipPath -Force -ErrorAction SilentlyContinue }
             if (Test-Path $sevenZipOutPath) { Remove-Item $sevenZipOutPath -Force -ErrorAction SilentlyContinue }
+            if (Test-Path $offlineExeOutPath) { Remove-Item $offlineExeOutPath -Force -ErrorAction SilentlyContinue }
             if (Test-Path $rootPath) { Remove-Item $rootPath -Recurse -Force -ErrorAction SilentlyContinue }
             if (Test-Path $tempDir) { Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue }
             exit 1
@@ -364,3 +410,4 @@ jobs:
           files: |
             ${{ steps.build-package.outputs.ZIP_PATH }}
             ${{ steps.build-package.outputs.SEVENZIP_PATH }}
+            ${{ steps.build-package.outputs.OFFLINE_EXE_PATH }}
