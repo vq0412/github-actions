@@ -2,7 +2,7 @@ name: Edge Portable Auto Builder
 
 on:
   schedule:
-    - cron: '0 0 * * *'  # Chạy mỗi giờ
+    - cron: '0 * * * *'  # Chạy mỗi giờ
   workflow_dispatch:  # Cho phép chạy thủ công
 
 permissions:
@@ -22,6 +22,7 @@ jobs:
         shell: powershell
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_NAME: ${{ github.repository }}
         run: |
           try {
             $headers = @{
@@ -29,12 +30,12 @@ jobs:
               'Accept'        = 'application/vnd.github.v3+json'
             }
 
-            Write-Host "=== FETCHING RELEASES FROM ${{ github.repository }} ===" -ForegroundColor Yellow
+            Write-Host "=== FETCHING RELEASES FROM $env:REPO_NAME ===" -ForegroundColor Yellow
             $allReleases = @()
             $page = 1
             do {
               Write-Host "Fetching releases page $page..." -ForegroundColor Cyan
-              $pageReleases = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/releases?page=$page&per_page=100" -Headers $headers -ErrorAction Stop
+              $pageReleases = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:REPO_NAME/releases?page=$page&per_page=100" -Headers $headers -ErrorAction Stop
               if ($pageReleases.Count -gt 0) {
                 $allReleases += $pageReleases
                 $page++
@@ -43,7 +44,6 @@ jobs:
 
             Write-Host "Total releases fetched: $($allReleases.Count)" -ForegroundColor Green
 
-            # 1. Tim phien ban MS Edge cao nhat da co trong cac release portable (tag dang portable-edge-<version>)
             $latestExistingEdgeVer = $null
             $latestExistingEdgeTag = $null
 
@@ -57,7 +57,6 @@ jobs:
               }
             }
 
-            # 2. Tim asset moi nhat khop tu khoa "msedge-stable-win-x64"
             $edgeMatch = $null
             foreach ($rel in $allReleases) {
               if ($rel.tag_name -match '^portable-edge-') { continue }
@@ -83,7 +82,7 @@ jobs:
             }
 
             if (-not $edgeMatch) {
-              throw "Khong tim thay asset nao khop voi tu khoa 'msedge-stable-win-x64' trong ${{ github.repository }}."
+              throw "Khong tim thay asset nao khop voi tu khoa 'msedge-stable-win-x64' trong $env:REPO_NAME."
             }
 
             $incomingEdgeVer = [version]$edgeMatch.version
@@ -101,7 +100,6 @@ jobs:
               Write-Host "Chua co release portable-edge nao truoc do. Se tien hanh build phien ban $incomingEdgeVer." -ForegroundColor Cyan
             }
 
-            # 3. Tim asset moi nhat khop tu khoa "chromepluspluslite"
             $chromePlusMatch = $null
             foreach ($rel in $allReleases) {
               if ($rel.tag_name -match '^portable-edge-') { continue }
@@ -125,10 +123,9 @@ jobs:
             }
 
             if (-not $chromePlusMatch) {
-              throw "Khong tim thay asset nao khop voi tu khoa 'chromepluspluslite' trong ${{ github.repository }}."
+              throw "Khong tim thay asset nao khop voi tu khoa 'chromepluspluslite' trong $env:REPO_NAME."
             }
 
-            # 4. Tim asset moi nhat khop tu khoa "setdll"
             $setdllMatch = $null
             foreach ($rel in $allReleases) {
               if ($rel.tag_name -match '^portable-edge-') { continue }
@@ -152,7 +149,7 @@ jobs:
             }
 
             if (-not $setdllMatch) {
-              throw "Khong tim thay asset nao khop voi tu khoa 'setdll' trong ${{ github.repository }}."
+              throw "Khong tim thay asset nao khop voi tu khoa 'setdll' trong $env:REPO_NAME."
             }
 
             Write-Host "Found chrome++ lite: $($chromePlusMatch.asset_name) (ver: $($chromePlusMatch.version))" -ForegroundColor Cyan
@@ -175,6 +172,8 @@ jobs:
         id: build-package
         if: steps.fetch-data.outputs.IS_NEWER == 'true'
         shell: powershell
+        env:
+          REPO_NAME: ${{ github.repository }}
         run: |
           try {
             $manifest = Get-Content "build_manifest.json" -Raw | ConvertFrom-Json
@@ -256,7 +255,6 @@ jobs:
             if ($iniFile) { Copy-Item $iniFile "$edgePath\chrome++.ini" -Force }
             if ($dllFile) { Copy-Item $dllFile "$edgePath\version.dll" -Force }
 
-            # Ghi de chrome++.ini tuy chinh neu co san trong repo
             if (Test-Path "$env:GITHUB_WORKSPACE\chrome++.ini") {
               Copy-Item "$env:GITHUB_WORKSPACE\chrome++.ini" "$edgePath\chrome++.ini" -Force
               Write-Host "Applied custom chrome++.ini from repository." -ForegroundColor Cyan
@@ -302,19 +300,19 @@ jobs:
             Write-Host "Creating ZIP package..." -ForegroundColor Cyan
             Compress-Archive -Path "$rootPath\*" -DestinationPath $zipPath -CompressionLevel Optimal
 
-            $releaseNotes = @"
-**Microsoft Edge Stable x64 Portable with chrome++ lite**
-
-- **Edge Version:** $($edge.version) (`$($edge.asset_name)`)
-- **chrome++ lite Version:** $($cplus.version) (`$($cplus.asset_name)`)
-- **setdll Version:** $($setdll.version) (`$($setdll.asset_name)`)
-- **Source Repo:** ``${{ github.repository }}``
-
-## Usage
-1. Download and extract ``$zipFileName``.
-2. Run ``Edge_Portable\Edge\msedge.exe``.
-"@
-            $releaseNotes | Out-File -FilePath "$env:GITHUB_WORKSPACE\release_notes.md" -Encoding UTF8
+            $notesLines = @(
+              "**Microsoft Edge Stable x64 Portable with chrome++ lite**",
+              "",
+              "- **Edge Version:** $($edge.version) ($($edge.asset_name))",
+              "- **chrome++ lite Version:** $($cplus.version) ($($cplus.asset_name))",
+              "- **setdll Version:** $($setdll.version) ($($setdll.asset_name))",
+              "- **Source Repo:** $env:REPO_NAME",
+              "",
+              "## Usage",
+              "1. Download and extract $zipFileName.",
+              "2. Run Edge_Portable\Edge\msedge.exe."
+            )
+            ($notesLines -join "`r`n") | Out-File -FilePath "$env:GITHUB_WORKSPACE\release_notes.md" -Encoding UTF8
 
             Add-Content -Path $env:GITHUB_OUTPUT -Value "RELEASE_TAG=$releaseTag"
             Add-Content -Path $env:GITHUB_OUTPUT -Value "RELEASE_TITLE=$releaseTitle"
