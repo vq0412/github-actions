@@ -58,7 +58,7 @@ jobs:
               }
             }
 
-            # 2. Tim asset moi nhat khop dang MicrosoftEdge_X64_*.exe (khong phan biet hoa thuong trong -like)
+            # 2. Tim asset moi nhat khop dang MicrosoftEdge_X64_*.exe
             $edgeMatch = $null
             foreach ($rel in $allReleases) {
               if ($rel.tag_name -match '^portable-edge-') { continue }
@@ -104,31 +104,45 @@ jobs:
               Write-Host "Chua co release portable-edge nao truoc do. Se tien hanh build phien ban $incomingEdgeVer." -ForegroundColor Cyan
             }
 
-            # 3. Tim asset moi nhat khop tu khoa "chromepluspluslite"
-            $chromePlusMatch = $null
-            foreach ($rel in $allReleases) {
-              if ($rel.tag_name -match '^portable-edge-') { continue }
-              $asset = $rel.assets | Where-Object { $_.name -like "*chromepluspluslite*" } | Select-Object -First 1
-              if ($asset) {
-                $ver = $rel.tag_name
-                if ($asset.name -match 'v?(\d+(?:\.\d+)+)') {
-                  $ver = $matches[1]
-                } elseif ($rel.tag_name -match 'v?(\d+(?:\.\d+)+)') {
-                  $ver = $matches[1]
-                }
+            # 3. Tim asset moi nhat cho chromeplusplusnextlite (vi du: chrome++-next-lite-x64-926bb80.zip)
+            $chromeNextLiteMatch = $null
+            $cnextLitePatterns = @(
+              "*chrome++-next-lite*",
+              "*chrome*next*lite*",
+              "*chromeplusplusnextlite*",
+              "*chrome++*next*lite*"
+            )
 
-                $chromePlusMatch = @{
-                  release_tag = $rel.tag_name
-                  version     = $ver
-                  asset_name  = $asset.name
-                  asset_url   = $asset.browser_download_url
+            foreach ($pattern in $cnextLitePatterns) {
+              foreach ($rel in $allReleases) {
+                if ($rel.tag_name -match '^portable-edge-') { continue }
+                $asset = $rel.assets | Where-Object { $_.name -like $pattern } | Select-Object -First 1
+                if ($asset) {
+                  $ver = "latest"
+                  if ($asset.name -match 'chrome\+\+-next-lite-[^-]+-([a-zA-Z0-9]+)\.(?:zip|7z)$') {
+                    $ver = $matches[1]
+                  } elseif ($asset.name -match 'v?(\d+(?:\.\d+)+)') {
+                    $ver = $matches[1]
+                  } elseif ($rel.tag_name -match 'v?(\d+(?:\.\d+)+)') {
+                    $ver = $matches[1]
+                  } else {
+                    $ver = $rel.tag_name
+                  }
+
+                  $chromeNextLiteMatch = @{
+                    release_tag = $rel.tag_name
+                    version     = $ver
+                    asset_name  = $asset.name
+                    asset_url   = $asset.browser_download_url
+                  }
+                  break
                 }
-                break
               }
+              if ($chromeNextLiteMatch) { break }
             }
 
-            if (-not $chromePlusMatch) {
-              throw "Khong tim thay asset nao khop voi tu khoa 'chromepluspluslite' trong $env:REPO_NAME."
+            if (-not $chromeNextLiteMatch) {
+              throw "Khong tim thay asset nao cho chromeplusplusnextlite trong $env:REPO_NAME."
             }
 
             # 4. Tim asset moi nhat khop tu khoa "setdll"
@@ -158,13 +172,13 @@ jobs:
               throw "Khong tim thay asset nao khop voi tu khoa 'setdll' trong $env:REPO_NAME."
             }
 
-            Write-Host "Found chrome++ lite: $($chromePlusMatch.asset_name) (ver: $($chromePlusMatch.version))" -ForegroundColor Cyan
+            Write-Host "Found chrome++-next-lite: $($chromeNextLiteMatch.asset_name) (ver: $($chromeNextLiteMatch.version))" -ForegroundColor Cyan
             Write-Host "Found setdll: $($setdllMatch.asset_name) (ver: $($setdllMatch.version))" -ForegroundColor Cyan
 
             @{
-              edge             = $edgeMatch
-              chrome_plus_lite = $chromePlusMatch
-              setdll           = $setdllMatch
+              edge                     = $edgeMatch
+              chrome_plus_next_lite    = $chromeNextLiteMatch
+              setdll                   = $setdllMatch
             } | ConvertTo-Json -Depth 10 | Out-File -FilePath "build_manifest.json" -Encoding UTF8
 
             Add-Content -Path $env:GITHUB_OUTPUT -Value "IS_NEWER=true"
@@ -184,7 +198,7 @@ jobs:
           try {
             $manifest = Get-Content "build_manifest.json" -Raw | ConvertFrom-Json
             $edge = $manifest.edge
-            $cplus = $manifest.chrome_plus_lite
+            $cnextLite = $manifest.chrome_plus_next_lite
             $setdll = $manifest.setdll
 
             $releaseTag = "portable-edge-$($edge.version)"
@@ -212,12 +226,12 @@ jobs:
             Write-Host "Downloading assets..." -ForegroundColor Cyan
             $webClient = New-Object System.Net.WebClient
             $edgeArchivePath = "$tempDir\$($edge.asset_name)"
-            $cplusArchivePath = "$tempDir\$($cplus.asset_name)"
+            $cnextLiteArchivePath = "$tempDir\$($cnextLite.asset_name)"
             $setdllDownloadPath = "$tempDir\$($setdll.asset_name)"
             $sevenZipPath = "$tempDir\7zr.exe"
 
             $webClient.DownloadFile($edge.asset_url, $edgeArchivePath)
-            $webClient.DownloadFile($cplus.asset_url, $cplusArchivePath)
+            $webClient.DownloadFile($cnextLite.asset_url, $cnextLiteArchivePath)
             $webClient.DownloadFile($setdll.asset_url, $setdllDownloadPath)
             $webClient.DownloadFile("https://www.7-zip.org/a/7zr.exe", $sevenZipPath)
 
@@ -247,16 +261,16 @@ jobs:
             }
             Copy-Item $msedgeExe.FullName "$edgePath\msedge.exe" -Force
 
-            Write-Host "Extracting chrome++ lite archive..." -ForegroundColor Cyan
-            $cplusExtractDir = "$tempDir\cplus_extract"
-            if ($cplus.asset_name -like "*.7z") {
-              & $sevenZipPath x $cplusArchivePath "-o$cplusExtractDir" -y | Out-Null
+            Write-Host "Extracting chrome++-next-lite archive..." -ForegroundColor Cyan
+            $cnextLiteExtractDir = "$tempDir\cnext_lite_extract"
+            if ($cnextLite.asset_name -like "*.7z") {
+              & $sevenZipPath x $cnextLiteArchivePath "-o$cnextLiteExtractDir" -y | Out-Null
             } else {
-              Expand-Archive -Path $cplusArchivePath -DestinationPath $cplusExtractDir -Force
+              Expand-Archive -Path $cnextLiteArchivePath -DestinationPath $cnextLiteExtractDir -Force
             }
 
-            $iniFile = Get-ChildItem -Path $cplusExtractDir -Filter "chrome++.ini" -Recurse | Select-Object -ExpandProperty FullName -First 1
-            $dllFile = Get-ChildItem -Path $cplusExtractDir -Filter "version.dll" -Recurse | Select-Object -ExpandProperty FullName -First 1
+            $iniFile = Get-ChildItem -Path $cnextLiteExtractDir -Filter "chrome++.ini" -Recurse | Select-Object -ExpandProperty FullName -First 1
+            $dllFile = Get-ChildItem -Path $cnextLiteExtractDir -Filter "version.dll" -Recurse | Select-Object -ExpandProperty FullName -First 1
 
             if ($iniFile) { Copy-Item $iniFile "$edgePath\chrome++.ini" -Force }
             if ($dllFile) { Copy-Item $dllFile "$edgePath\version.dll" -Force }
@@ -307,10 +321,10 @@ jobs:
             Compress-Archive -Path "$rootPath\*" -DestinationPath $zipPath -CompressionLevel Optimal
 
             $notesLines = @(
-              "**Microsoft Edge x64 Portable with chrome++ lite**",
+              "**Microsoft Edge x64 Portable with chrome++-next-lite**",
               "",
               "- **Edge Version:** $($edge.version) ($($edge.asset_name))",
-              "- **chrome++ lite Version:** $($cplus.version) ($($cplus.asset_name))",
+              "- **chrome++-next-lite Version:** $($cnextLite.version) ($($cnextLite.asset_name))",
               "- **setdll Version:** $($setdll.version) ($($setdll.asset_name))",
               "- **Source Repo:** $env:REPO_NAME",
               "",
