@@ -332,7 +332,7 @@ jobs:
             }
 
             $notesLines = @(
-              "**Microsoft Edge x64 Portable with chrome++-next-lite**"
+              "**Microsoft Edge x64 Portable**"
             )
             ($notesLines -join "`r`n") | Out-File -FilePath "$env:GITHUB_WORKSPACE\release_notes.md" -Encoding UTF8
 
