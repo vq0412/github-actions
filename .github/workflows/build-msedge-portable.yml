@@ -98,7 +98,7 @@ jobs:
             $incomingEdgeVer = [version]$edgeMatch.version
             Write-Host "Latest CDP MS Edge version : $incomingEdgeVer ($($edgeMatch.asset_name))" -ForegroundColor Cyan
 
-            # 2. Lay danh sach releases hien co de so sanh phien ban portable va tim chrome++-next-lite + setdll
+            # 2. Lay danh sach releases hien co de so sanh phien ban va tim chrome++-next-lite + setdll
             Write-Host "`n=== FETCHING RELEASES FROM $env:REPO_NAME ===" -ForegroundColor Yellow
             $allReleases = @()
             $page = 1
@@ -113,7 +113,7 @@ jobs:
             $latestExistingEdgeVer = $null
             $latestExistingEdgeTag = $null
             foreach ($r in $allReleases) {
-              if ($r.tag_name -match '^portable-edge-(\d+\.\d+\.\d+\.\d+)$') {
+              if ($r.tag_name -match '^microsoft-edge-(\d+\.\d+\.\d+\.\d+)$') {
                 $candidateVer = [version]$matches[1]
                 if ($null -eq $latestExistingEdgeVer -or $candidateVer -gt $latestExistingEdgeVer) {
                   $latestExistingEdgeVer = $candidateVer
@@ -123,14 +123,14 @@ jobs:
             }
 
             if ($null -ne $latestExistingEdgeVer) {
-              Write-Host "Latest existing portable Edge : $latestExistingEdgeVer ($latestExistingEdgeTag)" -ForegroundColor Cyan
+              Write-Host "Latest existing Edge release : $latestExistingEdgeVer ($latestExistingEdgeTag)" -ForegroundColor Cyan
               if ($incomingEdgeVer -le $latestExistingEdgeVer) {
-                Write-Host "Phien ban MS Edge moi nhat ($incomingEdgeVer) KHONG moi hon phien ban portable hien tai ($latestExistingEdgeVer). Dung workflow." -ForegroundColor Yellow
+                Write-Host "Phien ban MS Edge moi nhat ($incomingEdgeVer) KHONG moi hon phien ban hien tai ($latestExistingEdgeVer). Dung workflow." -ForegroundColor Yellow
                 Add-Content -Path $env:GITHUB_OUTPUT -Value "IS_NEWER=false"
                 exit 0
               }
             } else {
-              Write-Host "Chua co release portable-edge nao truoc do. Se tien hanh build phien ban $incomingEdgeVer." -ForegroundColor Cyan
+              Write-Host "Chua co release microsoft-edge nao truoc do. Se tien hanh build phien ban $incomingEdgeVer." -ForegroundColor Cyan
             }
 
             # 3. Tim asset chromeplusplusnextlite (vi du: chrome++-next-lite-x64-926bb80.zip)
@@ -143,7 +143,7 @@ jobs:
             )
             foreach ($pattern in $cnextLitePatterns) {
               foreach ($rel in $allReleases) {
-                if ($rel.tag_name -match '^portable-edge-') { continue }
+                if ($rel.tag_name -match '^microsoft-edge-') { continue }
                 $asset = $rel.assets | Where-Object { $_.name -like $pattern } | Select-Object -First 1
                 if ($asset) {
                   $ver = $rel.tag_name
@@ -170,7 +170,7 @@ jobs:
             # 4. Tim asset setdll
             $setdllMatch = $null
             foreach ($rel in $allReleases) {
-              if ($rel.tag_name -match '^portable-edge-') { continue }
+              if ($rel.tag_name -match '^microsoft-edge-') { continue }
               $asset = $rel.assets | Where-Object { $_.name -like "*setdll*" } | Select-Object -First 1
               if ($asset) {
                 $ver = $rel.tag_name
@@ -219,15 +219,16 @@ jobs:
             $cnextLite = $manifest.chrome_plus_next_lite
             $setdll = $manifest.setdll
 
-            $releaseTag = "portable-edge-$($edge.version)"
-            $releaseTitle = "Portable Edge $($edge.version)"
-            $zipFileName = "$releaseTag.zip"
-            $sevenZipFileName = "$releaseTag.7z"
+            $releaseTag = "microsoft-edge-$($edge.version)"
+            $releaseTitle = "Microsoft Edge $($edge.version)"
+            $portableBaseName = "microsoft-edge-portable-x64-$($edge.version)"
+            $zipFileName = "$portableBaseName.zip"
+            $sevenZipFileName = "$portableBaseName.7z"
             $zipPath = "$env:GITHUB_WORKSPACE\$zipFileName"
             $sevenZipOutPath = "$env:GITHUB_WORKSPACE\$sevenZipFileName"
             $offlineExeOutPath = "$env:GITHUB_WORKSPACE\$($edge.asset_name)"
 
-            Write-Host "=== BUILDING: $releaseTag ===" -ForegroundColor Green
+            Write-Host "=== BUILDING: $releaseTag ($portableBaseName) ===" -ForegroundColor Green
 
             Stop-Process -Name msedge,MicrosoftEdgeUpdate,edgeupdate,edgeupdatem,MicrosoftEdgeSetup -Force -ErrorAction SilentlyContinue
 
