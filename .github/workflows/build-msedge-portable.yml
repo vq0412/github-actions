@@ -44,6 +44,7 @@ jobs:
 
             Write-Host "Total releases fetched: $($allReleases.Count)" -ForegroundColor Green
 
+            # 1. Tim phien ban MS Edge cao nhat da co trong cac release portable (tag dang portable-edge-<version>)
             $latestExistingEdgeVer = $null
             $latestExistingEdgeTag = $null
 
@@ -57,18 +58,21 @@ jobs:
               }
             }
 
+            # 2. Tim asset moi nhat khop dang MicrosoftEdge_X64_*.exe (khong phan biet hoa thuong trong -like)
             $edgeMatch = $null
             foreach ($rel in $allReleases) {
               if ($rel.tag_name -match '^portable-edge-') { continue }
-              $asset = $rel.assets | Where-Object { $_.name -like "*msedge-stable-win-x64*" } | Select-Object -First 1
+              $asset = $rel.assets | Where-Object { $_.name -like "MicrosoftEdge_X64_*.exe" } | Select-Object -First 1
               if ($asset) {
                 $ver = $null
-                if ($asset.name -match '(\d+\.\d+\.\d+\.\d+)') {
+                if ($asset.name -match 'MicrosoftEdge_X64_(\d+\.\d+\.\d+\.\d+)\.exe$') {
+                  $ver = $matches[1]
+                } elseif ($asset.name -match '(\d+\.\d+\.\d+\.\d+)') {
                   $ver = $matches[1]
                 } elseif ($rel.tag_name -match '(\d+\.\d+\.\d+\.\d+)') {
                   $ver = $matches[1]
                 } else {
-                  throw "Khong boc tach duoc so phien ban (dang x.y.z.w) tu asset '$($asset.name)' hoac tag '$($rel.tag_name)'."
+                  throw "Khong boc tach duoc so phien ban tu asset '$($asset.name)' hoac tag '$($rel.tag_name)'."
                 }
 
                 $edgeMatch = @{
@@ -82,7 +86,7 @@ jobs:
             }
 
             if (-not $edgeMatch) {
-              throw "Khong tim thay asset nao khop voi tu khoa 'msedge-stable-win-x64' trong $env:REPO_NAME."
+              throw "Khong tim thay asset nao khop dang 'MicrosoftEdge_X64_*.exe' trong $env:REPO_NAME."
             }
 
             $incomingEdgeVer = [version]$edgeMatch.version
@@ -100,6 +104,7 @@ jobs:
               Write-Host "Chua co release portable-edge nao truoc do. Se tien hanh build phien ban $incomingEdgeVer." -ForegroundColor Cyan
             }
 
+            # 3. Tim asset moi nhat khop tu khoa "chromepluspluslite"
             $chromePlusMatch = $null
             foreach ($rel in $allReleases) {
               if ($rel.tag_name -match '^portable-edge-') { continue }
@@ -126,6 +131,7 @@ jobs:
               throw "Khong tim thay asset nao khop voi tu khoa 'chromepluspluslite' trong $env:REPO_NAME."
             }
 
+            # 4. Tim asset moi nhat khop tu khoa "setdll"
             $setdllMatch = $null
             foreach ($rel in $allReleases) {
               if ($rel.tag_name -match '^portable-edge-') { continue }
@@ -215,7 +221,7 @@ jobs:
             $webClient.DownloadFile($setdll.asset_url, $setdllDownloadPath)
             $webClient.DownloadFile("https://www.7-zip.org/a/7zr.exe", $sevenZipPath)
 
-            Write-Host "Extracting MS Edge archive..." -ForegroundColor Cyan
+            Write-Host "Extracting MicrosoftEdge_X64 installer..." -ForegroundColor Cyan
             $edgeExtractDir = "$tempDir\edge_extract"
             & $sevenZipPath x $edgeArchivePath "-o$edgeExtractDir" -y | Out-Null
 
@@ -301,7 +307,7 @@ jobs:
             Compress-Archive -Path "$rootPath\*" -DestinationPath $zipPath -CompressionLevel Optimal
 
             $notesLines = @(
-              "**Microsoft Edge Stable x64 Portable with chrome++ lite**",
+              "**Microsoft Edge x64 Portable with chrome++ lite**",
               "",
               "- **Edge Version:** $($edge.version) ($($edge.asset_name))",
               "- **chrome++ lite Version:** $($cplus.version) ($($cplus.asset_name))",
