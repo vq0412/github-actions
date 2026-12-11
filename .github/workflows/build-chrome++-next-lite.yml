@@ -198,4 +198,4 @@ jobs:
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           files: release_assets/*.zip
           body: |
-            chromeplusplusnextlite - Automated x64 build of `version.dll` and `chrome++.ini` for Google Chrome and Microsoft Edge (`${{ env.BUILD_MODE }}`).
+            chromeplusplusnextlite
