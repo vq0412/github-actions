@@ -2,7 +2,7 @@ name: Build Tinyauth FreeBSD amd64
 
 on:
   schedule:
-    - cron: "0 0 * * *" # Kiểm tra mỗi 6 giờ
+    - cron: "0 0 * * *"
   workflow_dispatch:
     inputs:
       force_build:
@@ -19,6 +19,7 @@ jobs:
     outputs:
       should_build: ${{ steps.check.outputs.should_build }}
       tag_name: ${{ steps.check.outputs.tag_name }}
+      release_tag: ${{ steps.check.outputs.release_tag }}
       commit_sha: ${{ steps.check.outputs.commit_sha }}
 
     steps:
@@ -45,6 +46,10 @@ jobs:
             exit 0
           fi
 
+          # Chuẩn hóa version (bỏ tiền tố v nếu có) để tạo tag dạng tinyauth-<version>
+          VERSION="${TAG_NAME#v}"
+          RELEASE_TAG="tinyauth-${VERSION}"
+
           # Lấy commit SHA tương ứng với tag (fallback sang tag_name nếu cần)
           COMMIT_SHA=$(curl -fsSL \
             -H "Accept: application/vnd.github+json" \
@@ -56,29 +61,30 @@ jobs:
             COMMIT_SHA="$TAG_NAME"
           fi
 
-          # Kiểm tra xem repo hiện tại đã có release cho tag này và có file tinyauth-amd64 chưa
+          # Kiểm tra xem repo hiện tại đã có release tinyauth-<version> và file tinyauth-freebsd-amd64 chưa
           EXISTS=$(curl -fsSL -o /dev/null -w "%{http_code}" \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer ${GH_TOKEN}" \
-            "https://api.github.com/repos/${REPO_OWNER_NAME}/releases/tags/${TAG_NAME}" || true)
+            "https://api.github.com/repos/${REPO_OWNER_NAME}/releases/tags/${RELEASE_TAG}" || true)
 
           HAS_ASSET="false"
           if [ "$EXISTS" = "200" ]; then
             HAS_ASSET=$(curl -fsSL \
               -H "Accept: application/vnd.github+json" \
               -H "Authorization: Bearer ${GH_TOKEN}" \
-              "https://api.github.com/repos/${REPO_OWNER_NAME}/releases/tags/${TAG_NAME}" \
-              | jq -r '[.assets[].name == "tinyauth-amd64"] | any')
+              "https://api.github.com/repos/${REPO_OWNER_NAME}/releases/tags/${RELEASE_TAG}" \
+              | jq -r '[.assets[].name == "tinyauth-freebsd-amd64"] | any')
           fi
 
-          echo "Upstream stable: ${TAG_NAME} (${COMMIT_SHA})"
+          echo "Upstream stable: ${TAG_NAME} -> Release tag: ${RELEASE_TAG} (${COMMIT_SHA})"
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           echo "commit_sha=${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
 
           if [ "$FORCE_BUILD" = "true" ] || [ "$EXISTS" != "200" ] || [ "$HAS_ASSET" != "true" ]; then
             echo "should_build=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Đã có release ${TAG_NAME} với tinyauth-amd64, bỏ qua build."
+            echo "Đã có release ${RELEASE_TAG} với tinyauth-freebsd-amd64, bỏ qua build."
             echo "should_build=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -116,18 +122,14 @@ jobs:
       - name: Build frontend assets
         run: |
           set -euo pipefail
-          pnpm --dir frontend install --frozen-lockfile --ignore-workspace
+          pnpm --dir frontend install --frozen-lockfile
           pnpm --dir frontend run build
 
-          # Giữ lại các file .go trong internal/assets (nếu có), chỉ làm mới dist
           mkdir -p internal/assets
           rm -rf internal/assets/dist
           cp -r frontend/dist internal/assets/dist
 
-          # Nếu tag này không có file .go nào trong internal/assets, kiểm tra repo xem embed nằm ở đâu
-          ls -la internal/assets
-
-      - name: Build tinyauth-amd64 for FreeBSD
+      - name: Build tinyauth-freebsd-amd64 for FreeBSD
         env:
           GOOS: freebsd
           GOARCH: amd64
@@ -143,30 +145,30 @@ jobs:
               -X github.com/tinyauthapp/tinyauth/internal/model.Version=${TAG_NAME} \
               -X github.com/tinyauthapp/tinyauth/internal/model.CommitHash=${COMMIT_HASH} \
               -X github.com/tinyauthapp/tinyauth/internal/model.BuildTimestamp=${BUILD_TIMESTAMP}" \
-            -o tinyauth-amd64 ./cmd/tinyauth
+            -o tinyauth-freebsd-amd64 ./cmd/tinyauth
 
-          #sha256sum tinyauth-amd64 > tinyauth-amd64.sha256
-          #ls -lh tinyauth-amd64 tinyauth-amd64.sha256
+          #sha256sum tinyauth-freebsd-amd64 > tinyauth-freebsd-amd64.sha256
+          #ls -lh tinyauth-freebsd-amd64 tinyauth-freebsd-amd64.sha256
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tinyauth-freebsd-amd64-${{ needs.check-and-build.outputs.tag_name }}
+          name: tinyauth-freebsd-amd64-${{ needs.check-and-build.outputs.release_tag }}
           path: |
-            tinyauth-amd64
-            #tinyauth-amd64.sha256
+            tinyauth-freebsd-amd64
+            #tinyauth-freebsd-amd64.sha256
           retention-days: 14
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.check-and-build.outputs.tag_name }}
-          name: tinyauth ${{ needs.check-and-build.outputs.tag_name }} (FreeBSD amd64)
+          tag_name: ${{ needs.check-and-build.outputs.release_tag }}
+          name: ${{ needs.check-and-build.outputs.release_tag }}
           body: |
             Build from https://github.com/tinyauthapp/tinyauth/releases/tag/${{ needs.check-and-build.outputs.tag_name }}
           files: |
-            tinyauth-amd64
-            #tinyauth-amd64.sha256
+            tinyauth-freebsd-amd64
+            #tinyauth-freebsd-amd64.sha256
           draft: false
           prerelease: false
           make_latest: true
