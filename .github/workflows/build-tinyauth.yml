@@ -116,10 +116,16 @@ jobs:
       - name: Build frontend assets
         run: |
           set -euo pipefail
-          pnpm --dir frontend install --frozen-lockfile
-          rm -rf internal/assets
+          pnpm --dir frontend install --frozen-lockfile --ignore-workspace
           pnpm --dir frontend run build
-          cp -r frontend/dist internal/assets
+
+          # Giữ lại các file .go trong internal/assets (nếu có), chỉ làm mới dist
+          mkdir -p internal/assets
+          rm -rf internal/assets/dist
+          cp -r frontend/dist internal/assets/dist
+
+          # Nếu tag này không có file .go nào trong internal/assets, kiểm tra repo xem embed nằm ở đâu
+          ls -la internal/assets
 
       - name: Build tinyauth-amd64 for FreeBSD
         env:
