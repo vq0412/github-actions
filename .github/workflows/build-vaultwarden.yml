@@ -185,6 +185,9 @@ jobs:
     steps:
       - name: Build Vaultwarden on FreeBSD VM (SQLite)
         uses: vmactions/freebsd-vm@v1
+        env:
+          GIT_TAG: ${{ needs.resolve-version.outputs.git_tag }}
+          VW_VER: ${{ needs.resolve-version.outputs.version }}
         with:
           release: "14.3-RELEASE"
           prepare: |
@@ -201,9 +204,6 @@ jobs:
             cp /tmp/vw-src/target/release/vaultwarden /tmp/pkg-fbsd/vaultwarden-freebsd-amd64
             tar -czf "/tmp/artifacts/vaultwarden-freebsd14-${VW_VER}-amd64.tar.gz" \
               -C /tmp/pkg-fbsd vaultwarden-freebsd-amd64
-          env:
-            GIT_TAG: ${{ needs.resolve-version.outputs.git_tag }}
-            VW_VER: ${{ needs.resolve-version.outputs.version }}
 
       - name: Stage FreeBSD artifact on runner
         uses: actions/upload-artifact@v4
