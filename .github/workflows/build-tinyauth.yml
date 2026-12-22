@@ -116,11 +116,28 @@ jobs:
       - name: Build frontend assets
         run: |
           set -euo pipefail
+
+          # Cài deps (đã pass ở bước trước)
           pnpm --dir frontend install --frozen-lockfile --ignore-workspace
-          rm -rf frontend/dist internal/assets
+
+          # Tránh pnpm v9 đọc nhầm workspace file ở root khi chạy `pnpm run build`
+          WORKSPACE_BACKUP=""
+          if [ -f pnpm-workspace.yaml ]; then
+            WORKSPACE_BACKUP=".pnpm-workspace.yaml.bak"
+            mv pnpm-workspace.yaml "$WORKSPACE_BACKUP"
+          fi
+          trap 'if [ -n "${WORKSPACE_BACKUP:-}" ] && [ -f "$WORKSPACE_BACKUP" ]; then mv "$WORKSPACE_BACKUP" pnpm-workspace.yaml; fi' EXIT
+
           pnpm --dir frontend run build
-          mkdir -p internal/assets/dist
-          cp -r frontend/dist/* internal/assets/dist/
+
+          # Khôi phục workspace file trước khi copy assets & go build
+          if [ -n "$WORKSPACE_BACKUP" ] && [ -f "$WORKSPACE_BACKUP" ]; then
+            mv "$WORKSPACE_BACKUP" pnpm-workspace.yaml
+            WORKSPACE_BACKUP=""
+          fi
+
+          rm -rf internal/assets
+          cp -r frontend/dist internal/assets
 
       - name: Build tinyauth-amd64 for FreeBSD
         env:
