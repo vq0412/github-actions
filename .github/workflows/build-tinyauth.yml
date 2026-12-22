@@ -116,9 +116,7 @@ jobs:
       - name: Build frontend assets
         run: |
           set -euo pipefail
-          cd frontend
-          pnpm ci --frozen-lockfile
-          cd ..
+          pnpm --dir frontend install --frozen-lockfile
           rm -rf internal/assets
           pnpm --dir frontend run build
           cp -r frontend/dist internal/assets
