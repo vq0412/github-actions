@@ -1,0 +1,166 @@
+name: Build Tinyauth FreeBSD amd64
+
+on:
+  schedule:
+    - cron: "0 0 * * *" # Kiểm tra mỗi 6 giờ
+  workflow_dispatch:
+    inputs:
+      force_build:
+        description: "Bỏ qua kiểm tra trùng tag và build lại bản stable mới nhất"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  check-and-build:
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.check.outputs.should_build }}
+      tag_name: ${{ steps.check.outputs.tag_name }}
+      commit_sha: ${{ steps.check.outputs.commit_sha }}
+
+    steps:
+      - name: Check latest stable release from upstream
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_OWNER_NAME: ${{ github.repository }}
+          FORCE_BUILD: ${{ inputs.force_build }}
+        run: |
+          set -euo pipefail
+
+          # Lấy danh sách releases, lọc đúng bản stable (không draft, không prerelease, không có hậu tố pre-release)
+          LATEST_JSON=$(curl -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/tinyauthapp/tinyauth/releases?per_page=30" \
+            | jq -c '[.[] | select(.draft == false and .prerelease == false) | select(.tag_name | test("-(alpha|beta|rc|nightly|dev)"; "i") | not)][0]')
+
+          TAG_NAME=$(echo "$LATEST_JSON" | jq -r '.tag_name // empty')
+          if [ -z "$TAG_NAME" ]; then
+            echo "Không tìm thấy bản stable nào."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Lấy commit SHA tương ứng với tag (fallback sang tag_name nếu cần)
+          COMMIT_SHA=$(curl -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/tinyauthapp/tinyauth/git/ref/tags/${TAG_NAME}" \
+            | jq -r '.object.sha // empty' || true)
+
+          if [ -z "$COMMIT_SHA" ]; then
+            COMMIT_SHA="$TAG_NAME"
+          fi
+
+          # Kiểm tra xem repo hiện tại đã có release cho tag này và có file tinyauth-amd64 chưa
+          EXISTS=$(curl -fsSL -o /dev/null -w "%{http_code}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/${REPO_OWNER_NAME}/releases/tags/${TAG_NAME}" || true)
+
+          HAS_ASSET="false"
+          if [ "$EXISTS" = "200" ]; then
+            HAS_ASSET=$(curl -fsSL \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              "https://api.github.com/repos/${REPO_OWNER_NAME}/releases/tags/${TAG_NAME}" \
+              | jq -r '[.assets[].name == "tinyauth-amd64"] | any')
+          fi
+
+          echo "Upstream stable: ${TAG_NAME} (${COMMIT_SHA})"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
+
+          if [ "$FORCE_BUILD" = "true" ] || [ "$EXISTS" != "200" ] || [ "$HAS_ASSET" != "true" ]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Đã có release ${TAG_NAME} với tinyauth-amd64, bỏ qua build."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: check-and-build
+    if: ${{ needs.check-and-build.outputs.should_build == 'true' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout tinyauth at stable tag
+        uses: actions/checkout@v4
+        with:
+          repository: tinyauthapp/tinyauth
+          ref: ${{ needs.check-and-build.outputs.tag_name }}
+          fetch-depth: 1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build frontend assets
+        run: |
+          set -euo pipefail
+          cd frontend
+          pnpm ci --frozen-lockfile
+          cd ..
+          rm -rf internal/assets
+          pnpm --dir frontend run build
+          cp -r frontend/dist internal/assets
+
+      - name: Build tinyauth-amd64 for FreeBSD
+        env:
+          GOOS: freebsd
+          GOARCH: amd64
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          TAG_NAME="${{ needs.check-and-build.outputs.tag_name }}"
+          COMMIT_HASH="${{ needs.check-and-build.outputs.commit_sha }}"
+          BUILD_TIMESTAMP="$(date -u '+%Y-%m-%dT%H:%M:%S')"
+
+          go build -trimpath \
+            -ldflags "-s -w \
+              -X github.com/tinyauthapp/tinyauth/internal/model.Version=${TAG_NAME} \
+              -X github.com/tinyauthapp/tinyauth/internal/model.CommitHash=${COMMIT_HASH} \
+              -X github.com/tinyauthapp/tinyauth/internal/model.BuildTimestamp=${BUILD_TIMESTAMP}" \
+            -o tinyauth-amd64 ./cmd/tinyauth
+
+          #sha256sum tinyauth-amd64 > tinyauth-amd64.sha256
+          #ls -lh tinyauth-amd64 tinyauth-amd64.sha256
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinyauth-freebsd-amd64-${{ needs.check-and-build.outputs.tag_name }}
+          path: |
+            tinyauth-amd64
+            #tinyauth-amd64.sha256
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.check-and-build.outputs.tag_name }}
+          name: tinyauth ${{ needs.check-and-build.outputs.tag_name }} (FreeBSD amd64)
+          body: |
+            Build from https://github.com/tinyauthapp/tinyauth/releases/tag/${{ needs.check-and-build.outputs.tag_name }}
+          files: |
+            tinyauth-amd64
+            #tinyauth-amd64.sha256
+          draft: false
+          prerelease: false
+          make_latest: true
