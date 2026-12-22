@@ -116,10 +116,11 @@ jobs:
       - name: Build frontend assets
         run: |
           set -euo pipefail
-          pnpm --dir frontend install --frozen-lockfile
-          rm -rf internal/assets
+          pnpm --dir frontend install --frozen-lockfile --ignore-workspace
+          rm -rf frontend/dist internal/assets
           pnpm --dir frontend run build
-          cp -r frontend/dist internal/assets
+          mkdir -p internal/assets/dist
+          cp -r frontend/dist/* internal/assets/dist/
 
       - name: Build tinyauth-amd64 for FreeBSD
         env:
