@@ -98,7 +98,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: "9"
+          version: "10"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -116,27 +116,9 @@ jobs:
       - name: Build frontend assets
         run: |
           set -euo pipefail
-
-          # Cài deps (đã pass ở bước trước)
-          pnpm --dir frontend install --frozen-lockfile --ignore-workspace
-
-          # Tránh pnpm v9 đọc nhầm workspace file ở root khi chạy `pnpm run build`
-          WORKSPACE_BACKUP=""
-          if [ -f pnpm-workspace.yaml ]; then
-            WORKSPACE_BACKUP=".pnpm-workspace.yaml.bak"
-            mv pnpm-workspace.yaml "$WORKSPACE_BACKUP"
-          fi
-          trap 'if [ -n "${WORKSPACE_BACKUP:-}" ] && [ -f "$WORKSPACE_BACKUP" ]; then mv "$WORKSPACE_BACKUP" pnpm-workspace.yaml; fi' EXIT
-
-          pnpm --dir frontend run build
-
-          # Khôi phục workspace file trước khi copy assets & go build
-          if [ -n "$WORKSPACE_BACKUP" ] && [ -f "$WORKSPACE_BACKUP" ]; then
-            mv "$WORKSPACE_BACKUP" pnpm-workspace.yaml
-            WORKSPACE_BACKUP=""
-          fi
-
+          pnpm --dir frontend install --frozen-lockfile
           rm -rf internal/assets
+          pnpm --dir frontend run build
           cp -r frontend/dist internal/assets
 
       - name: Build tinyauth-amd64 for FreeBSD
