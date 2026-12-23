@@ -84,8 +84,9 @@ jobs:
             pkg install -y rust git ca_root_nss
           run: |
             set -euo pipefail
-            rm -rf /tmp/dufs-src /tmp/release-out
-            mkdir -p /tmp/release-out
+            UPSTREAM_TAG="${{ needs.check-version.outputs.upstream_tag }}"
+            rm -rf /tmp/dufs-src dist
+            mkdir -p dist
 
             git clone --depth 1 --branch "${UPSTREAM_TAG}" \
               https://github.com/sigoden/dufs.git /tmp/dufs-src
@@ -93,7 +94,7 @@ jobs:
             cd /tmp/dufs-src
             CARGO_PROFILE_RELEASE_LTO=thin cargo build --release --locked
 
-            tar -czf /tmp/release-out/dufs-freebsd-amd64.tar.gz \
+            tar -czf "${GITHUB_WORKSPACE}/dist/dufs-amd64-freebsd.tar.gz" \
               -C /tmp/dufs-src/target/release dufs
 
       - name: Sync archive to runner workspace
