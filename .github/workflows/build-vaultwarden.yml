@@ -231,75 +231,32 @@ jobs:
     if: ${{ needs.resolve-version.outputs.should_run == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: Build Web Vault from source
+      - name: Download latest prebuilt Web Vault release
         shell: bash
         env:
           VW_VER: ${{ needs.resolve-version.outputs.version }}
-          NODE_OPTIONS: "--max-old-space-size=4096"
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git clone --depth 1 https://github.com/vaultwarden/vw_web_builds.git /tmp/vw-web
+          mkdir -p /tmp/artifacts
 
-          cd /tmp/vw-web
-          install_deps_and_build() {
-            local dir="$1"
-            cd "$dir"
-            if [ -f package-lock.json ]; then
-              npm ci
-            elif [ -f package.json ]; then
-              npm install --no-audit --no-fund
-            fi
-          }
+          RELEASE_JSON=$(curl -fsSL \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/dani-garcia/bw_web_builds/releases/latest)
 
-          if [ -f package.json ]; then
-            install_deps_and_build "/tmp/vw-web"
-            for script_name in "dist:oss:selfhost" "build:oss:selfhost" "build"; do
-              if node -e "const p=require('./package.json'); process.exit(p.scripts && p.scripts['$script_name'] ? 0 : 1)" 2>/dev/null; then
-                npm run "$script_name"
-                break
-              fi
-            done
-          fi
+          BW_TAG=$(printf '%s' "$RELEASE_JSON" | jq -r '.tag_name // empty')
+          ASSET_URL=$(printf '%s' "$RELEASE_JSON" | jq -r '.assets[] | select(.name | test("bw_web_.*\\.tar\\.gz$")) | .browser_download_url' | head -n1)
+          ASSET_NAME=$(printf '%s' "$RELEASE_JSON" | jq -r '.assets[] | select(.name | test("bw_web_.*\\.tar\\.gz$")) | .name' | head -n1)
 
-          if [ -d /tmp/vw-web/apps/web ]; then
-            install_deps_and_build "/tmp/vw-web/apps/web"
-            for script_name in "dist:oss:selfhost" "build:oss:selfhost" "build"; do
-              if node -e "const p=require('./package.json'); process.exit(p.scripts && p.scripts['$script_name'] ? 0 : 1)" 2>/dev/null; then
-                npm run "$script_name"
-                break
-              fi
-            done
-          fi
-
-          DIST_DIR=""
-          for candidate in \
-            "/tmp/vw-web/web-vault" \
-            "/tmp/vw-web/apps/web/build" \
-            "/tmp/vw-web/build" \
-            "/tmp/vw-web/dist"
-          do
-            if [ -d "$candidate" ] && [ -n "$(ls -A "$candidate" 2>/dev/null)" ]; then
-              DIST_DIR="$candidate"
-              break
-            fi
-          done
-
-          if [ -z "$DIST_DIR" ]; then
-            echo "Không tìm thấy thư mục build đầu ra sau khi build." >&2
-            find /tmp/vw-web -maxdepth 3 -not -path '*/node_modules*' >&2
+          if [ -z "$ASSET_URL" ]; then
+            echo "Không tìm thấy file bw_web_*.tar.gz trong release mới nhất của dani-garcia/bw_web_builds." >&2
             exit 1
           fi
 
-          mkdir -p /tmp/wv-pkg/web-vault /tmp/artifacts
-          cp -r "${DIST_DIR}/." /tmp/wv-pkg/web-vault/
-
-          ARCHIVE_NAME="web-vault-${VW_VER}.tar.gz"
-          tar -czf "/tmp/artifacts/${ARCHIVE_NAME}" -C /tmp/wv-pkg web-vault
+          echo "Downloading ${ASSET_NAME} (${BW_TAG})..."
+          curl -fsSL "$ASSET_URL" -o "/tmp/artifacts/web-vault-${VW_VER}-${ASSET_NAME}"
+          ls -lh /tmp/artifacts/
 
       - name: Upload Web Vault artifact
         uses: actions/upload-artifact@v4
@@ -307,7 +264,7 @@ jobs:
           name: web-vault-dist
           path: /tmp/artifacts/web-vault-*.tar.gz
           if-no-files-found: error
-
+          
   publish-release:
     needs: [resolve-version, build-vaultwarden-deb11, build-vaultwarden-freebsd, build-web-vault]
     if: >-
