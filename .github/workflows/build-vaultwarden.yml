@@ -319,37 +319,52 @@ jobs:
       )
     runs-on: ubuntu-latest
     steps:
-      - name: Download available artifacts
+      - name: Download Debian artifact
+        if: needs.build-vaultwarden-deb11.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: vaultwarden-deb11
+          path: /tmp/raw-assets/deb
+
+      - name: Download FreeBSD artifact
+        if: needs.build-vaultwarden-freebsd.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: vaultwarden-freebsd
+          path: /tmp/raw-assets/freebsd
+
+      - name: Download Web Vault artifact
+        if: needs.build-web-vault.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: web-vault-dist
+          path: /tmp/raw-assets/web-vault
+
+      - name: Collect release assets
         shell: bash
-        env:
-          DEB_RES: ${{ needs.build-vaultwarden-deb11.result }}
-          FBSD_RES: ${{ needs.build-vaultwarden-freebsd.result }}
-          WV_RES: ${{ needs.build-web-vault.result }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p /tmp/release-assets
+          find /tmp/raw-assets -type f \( -name "*.tar.gz" -o -name "vaultwarden-*-amd64" \) -exec cp -f {} /tmp/release-assets/ \; 2>/dev/null || true
 
-          download_if_success() {
-            local status="$1"
-            local name="$2"
-            if [ "$status" = "success" ]; then
-              gh run download "${{ github.run_id }}" -n "$name" -D /tmp/release-assets || true
-            fi
-          }
-
-          download_if_success "$DEB_RES" "vaultwarden-deb11"
-          download_if_success "$FBSD_RES" "vaultwarden-freebsd"
-          download_if_success "$WV_RES" "web-vault-dist"
-
+          echo "Files in /tmp/release-assets:"
           ls -la /tmp/release-assets
+
+          COUNT=$(find /tmp/release-assets -maxdepth 1 -type f | wc -l)
+          if [ "$COUNT" -eq 0 ]; then
+            echo "Không có file binary/archive nào để đính kèm release." >&2
+            exit 1
+          fi
 
       - name: Create GitHub Release with available assets
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.resolve-version.outputs.release_tag }}
-          name: Vaultwarden ${{ needs.resolve-version.outputs.version }}
-          fail_on_unmatched_files: false
+          name: Vaultwarden ${{ needs.resolve-version.outputs.version }} (Partial/Full Build)
+          fail_on_unmatched_files: true
           files: /tmp/release-assets/*
           body: |
             Automated Vaultwarden build (SQLite).
