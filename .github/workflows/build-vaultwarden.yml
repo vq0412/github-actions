@@ -38,17 +38,35 @@ jobs:
         run: |
           set -euo pipefail
 
+          gh_api_get() {
+            local url="$1"
+            local resp body code
+            resp=$(curl -sS -w "\n%{http_code}" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "User-Agent: github-actions-workflow" \
+              "$url" || true)
+            code=$(printf '%s' "$resp" | tail -n1)
+            body=$(printf '%s' "$resp" | sed '$d')
+            if [ "$code" = "200" ]; then
+              printf '%s' "$body"
+              return 0
+            fi
+            echo "GitHub API ${url} returned HTTP ${code}" >&2
+            return 1
+          }
+
           if [ -n "$INPUT_VERSION" ]; then
             VW_VER="${INPUT_VERSION#v}"
             VW_VER="${VW_VER#vaultwarden-}"
           else
-            LATEST_TAG=$(curl -fsSL \
-              -H "Authorization: Bearer ${GH_TOKEN}" \
-              https://api.github.com/repos/dani-garcia/vaultwarden/releases/latest | jq -r '.tag_name // empty')
+            LATEST_TAG=$(gh_api_get "https://api.github.com/repos/dani-garcia/vaultwarden/releases/latest" | jq -r '.tag_name // empty' || true)
             if [ -z "$LATEST_TAG" ]; then
-              LATEST_TAG=$(curl -fsSL \
-                -H "Authorization: Bearer ${GH_TOKEN}" \
-                https://api.github.com/repos/dani-garcia/vaultwarden/tags | jq -r '.[0].name')
+              LATEST_TAG=$(gh_api_get "https://api.github.com/repos/dani-garcia/vaultwarden/tags" | jq -r '.[0].name // empty' || true)
+            fi
+            if [ -z "$LATEST_TAG" ]; then
+              LATEST_TAG=$(git ls-remote --tags --sort=-v:refname https://github.com/dani-garcia/vaultwarden.git \
+                | awk -F'refs/tags/' 'NR==1{print $2}' | sed 's/\^{}//')
             fi
             VW_VER="${LATEST_TAG#v}"
           fi
@@ -67,13 +85,9 @@ jobs:
             exit 1
           fi
 
-          WV_TAG=$(curl -fsSL \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            https://api.github.com/repos/vaultwarden/vw_web_builds/releases/latest | jq -r '.tag_name // empty' || true)
+          WV_TAG=$(gh_api_get "https://api.github.com/repos/vaultwarden/vw_web_builds/releases/latest" | jq -r '.tag_name // empty' || true)
           if [ -z "$WV_TAG" ] || [ "$WV_TAG" = "null" ]; then
-            WV_TAG=$(curl -fsSL \
-              -H "Authorization: Bearer ${GH_TOKEN}" \
-              https://api.github.com/repos/vaultwarden/vw_web_builds/tags | jq -r '.[0].name // empty' || true)
+            WV_TAG=$(gh_api_get "https://api.github.com/repos/vaultwarden/vw_web_builds/tags" | jq -r '.[0].name // empty' || true)
           fi
 
           RELEASE_TAG="vaultwarden-${VW_VER}"
