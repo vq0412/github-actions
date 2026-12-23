@@ -25,10 +25,9 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
       release_tag: ${{ steps.ver.outputs.release_tag }}
       git_tag: ${{ steps.ver.outputs.git_tag }}
-      wv_tag: ${{ steps.ver.outputs.wv_tag }}
       should_run: ${{ steps.ver.outputs.should_run }}
     steps:
-      - name: Determine target Vaultwarden & Web Vault versions
+      - name: Check Vaultwarden version & stop if unchanged
         id: ver
         shell: bash
         env:
@@ -85,27 +84,23 @@ jobs:
             exit 1
           fi
 
-          WV_TAG=$(gh_api_get "https://api.github.com/repos/vaultwarden/vw_web_builds/releases/latest" | jq -r '.tag_name // empty' || true)
-          if [ -z "$WV_TAG" ] || [ "$WV_TAG" = "null" ]; then
-            WV_TAG=$(gh_api_get "https://api.github.com/repos/vaultwarden/vw_web_builds/tags" | jq -r '.[0].name // empty' || true)
-          fi
-
           RELEASE_TAG="vaultwarden-${VW_VER}"
           EXISTS="false"
           if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             EXISTS="true"
           fi
 
-          SHOULD_RUN="true"
           if [ "$EXISTS" = "true" ] && [ "$FORCE_RUN" != "true" ]; then
-            SHOULD_RUN="false"
+            echo "Release ${RELEASE_TAG} đã tồn tại (không có phiên bản Vaultwarden mới). Dừng workflow."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
 
           echo "version=$VW_VER" >> "$GITHUB_OUTPUT"
           echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "git_tag=$GIT_TAG" >> "$GITHUB_OUTPUT"
-          echo "wv_tag=$WV_TAG" >> "$GITHUB_OUTPUT"
-          echo "should_run=$SHOULD_RUN" >> "$GITHUB_OUTPUT"
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+          echo "Target Vaultwarden: $VW_VER ($GIT_TAG) -> Release tag: $RELEASE_TAG"
 
   build-vaultwarden-deb11:
     needs: resolve-version
@@ -245,17 +240,10 @@ jobs:
         shell: bash
         env:
           VW_VER: ${{ needs.resolve-version.outputs.version }}
-          WV_TAG: ${{ needs.resolve-version.outputs.wv_tag }}
           NODE_OPTIONS: "--max-old-space-size=4096"
         run: |
           set -euo pipefail
-
-          if [ -n "$WV_TAG" ]; then
-            git clone --depth 1 --branch "$WV_TAG" https://github.com/vaultwarden/vw_web_builds.git /tmp/vw-web || \
-              git clone --depth 1 https://github.com/vaultwarden/vw_web_builds.git /tmp/vw-web
-          else
-            git clone --depth 1 https://github.com/vaultwarden/vw_web_builds.git /tmp/vw-web
-          fi
+          git clone --depth 1 https://github.com/vaultwarden/vw_web_builds.git /tmp/vw-web
 
           cd /tmp/vw-web
           install_deps_and_build() {
@@ -310,7 +298,7 @@ jobs:
           mkdir -p /tmp/wv-pkg/web-vault /tmp/artifacts
           cp -r "${DIST_DIR}/." /tmp/wv-pkg/web-vault/
 
-          ARCHIVE_NAME="web-vault-${WV_TAG:-latest}-for-vw-${VW_VER}.tar.gz"
+          ARCHIVE_NAME="web-vault-for-vw-${VW_VER}.tar.gz"
           tar -czf "/tmp/artifacts/${ARCHIVE_NAME}" -C /tmp/wv-pkg web-vault
 
       - name: Upload Web Vault artifact
