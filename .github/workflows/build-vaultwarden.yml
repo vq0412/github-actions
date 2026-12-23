@@ -176,14 +176,14 @@ jobs:
 
           mkdir -p /tmp/pkg-deb /tmp/artifacts
           cp /tmp/vw-src/target/release/vaultwarden /tmp/pkg-deb/vaultwarden-debian-amd64
-          tar -czf "/tmp/artifacts/vaultwarden-debian11-${VW_VER}-amd64.tar.gz" \
+          tar -czf "/tmp/artifacts/vaultwarden-${VW_VER}-debian-amd64.tar.gz" \
             -C /tmp/pkg-deb vaultwarden-debian-amd64
 
       - name: Upload Debian artifact
         uses: actions/upload-artifact@v4
         with:
           name: vaultwarden-deb11
-          path: /tmp/artifacts/vaultwarden-debian11-*.tar.gz
+          path: /tmp/artifacts/vaultwarden-*-debian-amd64.tar.gz
           if-no-files-found: error
 
   build-vaultwarden-freebsd:
@@ -216,14 +216,14 @@ jobs:
 
             mkdir -p /tmp/pkg-fbsd "$GITHUB_WORKSPACE/artifacts-freebsd"
             cp /tmp/vw-src/target/release/vaultwarden /tmp/pkg-fbsd/vaultwarden-freebsd-amd64
-            tar -czf "$GITHUB_WORKSPACE/artifacts-freebsd/vaultwarden-freebsd14-${VW_VER}-amd64.tar.gz" \
+            tar -czf "$GITHUB_WORKSPACE/artifacts-freebsd/vaultwarden-${VW_VER}-freebsd-amd64.tar.gz" \
               -C /tmp/pkg-fbsd vaultwarden-freebsd-amd64
 
       - name: Upload FreeBSD artifact
         uses: actions/upload-artifact@v4
         with:
           name: vaultwarden-freebsd
-          path: artifacts-freebsd/vaultwarden-freebsd14-*.tar.gz
+          path: artifacts-freebsd/vaultwarden-*-freebsd-amd64.tar.gz
           if-no-files-found: error
 
   build-web-vault:
@@ -298,7 +298,7 @@ jobs:
           mkdir -p /tmp/wv-pkg/web-vault /tmp/artifacts
           cp -r "${DIST_DIR}/." /tmp/wv-pkg/web-vault/
 
-          ARCHIVE_NAME="web-vault-for-vw-${VW_VER}.tar.gz"
+          ARCHIVE_NAME="web-vault-${VW_VER}.tar.gz"
           tar -czf "/tmp/artifacts/${ARCHIVE_NAME}" -C /tmp/wv-pkg web-vault
 
       - name: Upload Web Vault artifact
