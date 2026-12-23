@@ -92,7 +92,6 @@ jobs:
           echo "git_tag=$GIT_TAG" >> "$GITHUB_OUTPUT"
           echo "wv_tag=$WV_TAG" >> "$GITHUB_OUTPUT"
           echo "should_run=$SHOULD_RUN" >> "$GITHUB_OUTPUT"
-          echo "Target VW: $VW_VER ($GIT_TAG) | Release tag: $RELEASE_TAG | WV tag: ${WV_TAG:-HEAD} | Should run: $SHOULD_RUN"
 
   build-vaultwarden-deb11:
     needs: resolve-version
@@ -191,25 +190,31 @@ jobs:
         with:
           release: "14.5"
           prepare: |
-            pkg update
-            pkg install -y git rust cargo sqlite3 pkgconf perl5 gmake
+            pkg update -f
+            pkg install -y git sqlite3 pkgconf perl5 gmake curl rustup-init || pkg install -y git sqlite3 pkgconf perl5 gmake curl
+            if command -v rustup-init >/dev/null 2>&1; then
+              rustup-init -y --profile minimal --default-toolchain stable
+            else
+              curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            fi
           run: |
             set -euo pipefail
+            export PATH="$HOME/.cargo/bin:$PATH"
             git clone --depth 1 --branch "${GIT_TAG}" https://github.com/dani-garcia/vaultwarden.git /tmp/vw-src
             cd /tmp/vw-src
             cargo build --features sqlite --release
             strip /tmp/vw-src/target/release/vaultwarden
 
-            mkdir -p /tmp/pkg-fbsd /tmp/artifacts
+            mkdir -p /tmp/pkg-fbsd "$GITHUB_WORKSPACE/artifacts-freebsd"
             cp /tmp/vw-src/target/release/vaultwarden /tmp/pkg-fbsd/vaultwarden-freebsd-amd64
-            tar -czf "/tmp/artifacts/vaultwarden-freebsd14-${VW_VER}-amd64.tar.gz" \
+            tar -czf "$GITHUB_WORKSPACE/artifacts-freebsd/vaultwarden-freebsd14-${VW_VER}-amd64.tar.gz" \
               -C /tmp/pkg-fbsd vaultwarden-freebsd-amd64
 
-      - name: Stage FreeBSD artifact on runner
+      - name: Upload FreeBSD artifact
         uses: actions/upload-artifact@v4
         with:
           name: vaultwarden-freebsd
-          path: /tmp/artifacts/vaultwarden-freebsd14-*.tar.gz
+          path: artifacts-freebsd/vaultwarden-freebsd14-*.tar.gz
           if-no-files-found: error
 
   build-web-vault:
@@ -303,20 +308,51 @@ jobs:
 
   publish-release:
     needs: [resolve-version, build-vaultwarden-deb11, build-vaultwarden-freebsd, build-web-vault]
-    if: ${{ needs.resolve-version.outputs.should_run == 'true' }}
+    if: >-
+      always() &&
+      needs.resolve-version.result == 'success' &&
+      needs.resolve-version.outputs.should_run == 'true' &&
+      (
+        needs.build-vaultwarden-deb11.result == 'success' ||
+        needs.build-vaultwarden-freebsd.result == 'success' ||
+        needs.build-web-vault.result == 'success'
+      )
     runs-on: ubuntu-latest
     steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: /tmp/release-assets
-          merge-multiple: true
+      - name: Download available artifacts
+        shell: bash
+        env:
+          DEB_RES: ${{ needs.build-vaultwarden-deb11.result }}
+          FBSD_RES: ${{ needs.build-vaultwarden-freebsd.result }}
+          WV_RES: ${{ needs.build-web-vault.result }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/release-assets
 
-      - name: Create GitHub Release
+          download_if_success() {
+            local status="$1"
+            local name="$2"
+            if [ "$status" = "success" ]; then
+              gh run download "${{ github.run_id }}" -n "$name" -D /tmp/release-assets || true
+            fi
+          }
+
+          download_if_success "$DEB_RES" "vaultwarden-deb11"
+          download_if_success "$FBSD_RES" "vaultwarden-freebsd"
+          download_if_success "$WV_RES" "web-vault-dist"
+
+          ls -la /tmp/release-assets
+
+      - name: Create GitHub Release with available assets
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.resolve-version.outputs.release_tag }}
           name: Vaultwarden ${{ needs.resolve-version.outputs.version }}
+          fail_on_unmatched_files: false
           files: /tmp/release-assets/*
           body: |
-            vaultwarden
+            Automated Vaultwarden build (SQLite).
+            - Debian 11 job: `${{ needs.build-vaultwarden-deb11.result }}`
+            - FreeBSD job: `${{ needs.build-vaultwarden-freebsd.result }}`
+            - Web Vault job: `${{ needs.build-web-vault.result }}`
