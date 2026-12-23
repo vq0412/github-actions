@@ -145,16 +145,20 @@ jobs:
           COMMIT_HASH="${{ needs.check-and-build.outputs.commit_sha }}"
           BUILD_TIMESTAMP="$(date -u '+%Y-%m-%dT%H:%M:%S')"
           ARCHIVE_NAME="tinyauth-${VERSION}-freebsd-amd64.tar.gz"
+          STAGE_DIR="$(mktemp -d)"
 
           go build -trimpath \
             -ldflags "-s -w \
               -X github.com/tinyauthapp/tinyauth/internal/model.Version=${TAG_NAME} \
               -X github.com/tinyauthapp/tinyauth/internal/model.CommitHash=${COMMIT_HASH} \
               -X github.com/tinyauthapp/tinyauth/internal/model.BuildTimestamp=${BUILD_TIMESTAMP}" \
-            -o tinyauth-freebsd-amd64 ./cmd/tinyauth
+            -o "${STAGE_DIR}/tinyauth" ./cmd/tinyauth
 
-          chmod 0755 tinyauth-freebsd-amd64
-          tar -czf "${ARCHIVE_NAME}" tinyauth-freebsd-amd64
+          chmod 0755 "${STAGE_DIR}/tinyauth"
+          tar -czf "${ARCHIVE_NAME}" -C "${STAGE_DIR}" tinyauth
+          rm -rf "${STAGE_DIR}"
+
+          tar -tzf "${ARCHIVE_NAME}"
           ls -lh "${ARCHIVE_NAME}"
           echo "archive_name=${ARCHIVE_NAME}" >> "$GITHUB_OUTPUT"
 

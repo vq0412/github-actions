@@ -175,9 +175,9 @@ jobs:
           strip /tmp/vw-src/target/release/vaultwarden
 
           mkdir -p /tmp/pkg-deb /tmp/artifacts
-          cp /tmp/vw-src/target/release/vaultwarden /tmp/pkg-deb/vaultwarden-debian-amd64
+          cp /tmp/vw-src/target/release/vaultwarden /tmp/pkg-deb/vaultwarden
           tar -czf "/tmp/artifacts/vaultwarden-${VW_VER}-debian-amd64.tar.gz" \
-            -C /tmp/pkg-deb vaultwarden-debian-amd64
+            -C /tmp/pkg-deb vaultwarden
 
       - name: Upload Debian artifact
         uses: actions/upload-artifact@v4
@@ -215,9 +215,9 @@ jobs:
             strip /tmp/vw-src/target/release/vaultwarden
 
             mkdir -p /tmp/pkg-fbsd "$GITHUB_WORKSPACE/artifacts-freebsd"
-            cp /tmp/vw-src/target/release/vaultwarden /tmp/pkg-fbsd/vaultwarden-freebsd-amd64
+            cp /tmp/vw-src/target/release/vaultwarden /tmp/pkg-fbsd/vaultwarden
             tar -czf "$GITHUB_WORKSPACE/artifacts-freebsd/vaultwarden-${VW_VER}-freebsd-amd64.tar.gz" \
-              -C /tmp/pkg-fbsd vaultwarden-freebsd-amd64
+              -C /tmp/pkg-fbsd vaultwarden
 
       - name: Upload FreeBSD artifact
         uses: actions/upload-artifact@v4
@@ -264,7 +264,7 @@ jobs:
           name: web-vault-dist
           path: /tmp/artifacts/web-vault-*.tar.gz
           if-no-files-found: error
-          
+
   publish-release:
     needs: [resolve-version, build-vaultwarden-deb11, build-vaultwarden-freebsd, build-web-vault]
     if: >-
