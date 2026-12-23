@@ -94,7 +94,7 @@ jobs:
             cd /tmp/dufs-src
             CARGO_PROFILE_RELEASE_LTO=thin cargo build --release --locked
 
-            tar -czf "${GITHUB_WORKSPACE}/dist/dufs-amd64-freebsd.tar.gz" \
+            tar -czf "${GITHUB_WORKSPACE}/dist/dufs-freebsd-amd64.tar.gz" \
               -C /tmp/dufs-src/target/release dufs
 
       - name: Sync archive to runner workspace
