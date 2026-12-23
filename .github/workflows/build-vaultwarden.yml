@@ -189,7 +189,7 @@ jobs:
           GIT_TAG: ${{ needs.resolve-version.outputs.git_tag }}
           VW_VER: ${{ needs.resolve-version.outputs.version }}
         with:
-          release: "14.3"
+          release: "14.5"
           prepare: |
             pkg update
             pkg install -y git rust cargo sqlite3 pkgconf perl5 gmake
