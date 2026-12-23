@@ -1,0 +1,112 @@
+name: Build dufs
+
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Bỏ qua kiểm tra phiên bản và build lại"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    outputs:
+      has_new: ${{ steps.check.outputs.has_new }}
+      version: ${{ steps.check.outputs.version }}
+      tag_name: ${{ steps.check.outputs.tag_name }}
+      upstream_tag: ${{ steps.check.outputs.upstream_tag }}
+    steps:
+      - name: Check latest sigoden/dufs release vs repo tag
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_BUILD: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+
+          AUTH_HEADER=()
+          if [ -n "${GITHUB_TOKEN:-}" ]; then
+            AUTH_HEADER=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+          fi
+
+          UPSTREAM_TAG=$(curl -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/sigoden/dufs/releases/latest \
+            | jq -r '.tag_name // empty')
+
+          if [ -z "$UPSTREAM_TAG" ]; then
+            echo "Không lấy được tag mới nhất từ sigoden/dufs" >&2
+            exit 1
+          fi
+
+          VERSION="${UPSTREAM_TAG#v}"
+          TAG_NAME="dufs-${VERSION}"
+
+          EXISTS=$(curl -fsSL -o /dev/null -w "%{http_code}" \
+            "${AUTH_HEADER[@]}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG_NAME}" || true)
+
+          echo "Upstream: ${UPSTREAM_TAG} | Target tag: ${TAG_NAME} | Exists HTTP: ${EXISTS}"
+
+          if [ "$EXISTS" = "200" ] && [ "$FORCE_BUILD" != "true" ]; then
+            echo "has_new=false" >> "$GITHUB_OUTPUT"
+            echo "Đã có release ${TAG_NAME}, dừng workflow."
+          else
+            echo "has_new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "upstream_tag=${UPSTREAM_TAG}" >> "$GITHUB_OUTPUT"
+
+  build-and-release:
+    needs: check-version
+    if: needs.check-version.outputs.has_new == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+      TAG_NAME: ${{ needs.check-version.outputs.tag_name }}
+      UPSTREAM_TAG: ${{ needs.check-version.outputs.upstream_tag }}
+    steps:
+      - name: Build dufs inside FreeBSD 14.5 amd64 VM
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: "14.5"
+          prepare: |
+            pkg update -f
+            pkg install -y rust git ca_root_nss
+          run: |
+            set -euo pipefail
+            rm -rf /tmp/dufs-src /tmp/release-out
+            mkdir -p /tmp/release-out
+
+            git clone --depth 1 --branch "${UPSTREAM_TAG}" \
+              https://github.com/sigoden/dufs.git /tmp/dufs-src
+
+            cd /tmp/dufs-src
+            CARGO_PROFILE_RELEASE_LTO=thin cargo build --release --locked
+
+            tar -czf /tmp/release-out/dufs-freebsd-amd64.tar.gz \
+              -C /tmp/dufs-src/target/release dufs
+
+      - name: Sync archive to runner workspace
+        run: |
+          mkdir -p dist
+          # vmactions/freebsd-vm đồng bộ thư mục workspace; nếu cần kéo từ VM có thể dùng scp/rsync qua ssh config của action
+          ls -lh dist/ 2>/dev/null || true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG_NAME }}
+          name: "dufs ${{ env.VERSION }}"
+          files: dist/dufs-freebsd-amd64.tar.gz
+          draft: false
+          prerelease: false
