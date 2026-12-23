@@ -363,7 +363,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.resolve-version.outputs.release_tag }}
-          name: Vaultwarden ${{ needs.resolve-version.outputs.version }} (Partial/Full Build)
+          name: Vaultwarden ${{ needs.resolve-version.outputs.version }}
           fail_on_unmatched_files: true
           files: /tmp/release-assets/*
           body: |
