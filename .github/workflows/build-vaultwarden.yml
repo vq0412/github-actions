@@ -184,9 +184,6 @@ jobs:
     steps:
       - name: Build Vaultwarden on FreeBSD VM (SQLite)
         uses: vmactions/freebsd-vm@v1
-        env:
-          GIT_TAG: ${{ needs.resolve-version.outputs.git_tag }}
-          VW_VER: ${{ needs.resolve-version.outputs.version }}
         with:
           release: "14.5"
           prepare: |
@@ -200,7 +197,10 @@ jobs:
           run: |
             set -euo pipefail
             export PATH="$HOME/.cargo/bin:$PATH"
-            git clone --depth 1 --branch "${GIT_TAG}" https://github.com/dani-garcia/vaultwarden.git /tmp/vw-src
+            GIT_TAG="${{ needs.resolve-version.outputs.git_tag }}"
+            VW_VER="${{ needs.resolve-version.outputs.version }}"
+
+            git clone --depth 1 --branch "$GIT_TAG" https://github.com/dani-garcia/vaultwarden.git /tmp/vw-src
             cd /tmp/vw-src
             cargo build --features sqlite --release
             strip /tmp/vw-src/target/release/vaultwarden
