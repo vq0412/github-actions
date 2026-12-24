@@ -119,4 +119,5 @@ jobs:
           name: ${{ env.TAG_NAME }}
           files: |
             uptimy-agent-${{ env.VERSION }}-freebsd-amd64.tar.gz
-          generate_release_notes: true
+          draft: false
+          prerelease: false
