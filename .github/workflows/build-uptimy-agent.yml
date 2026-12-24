@@ -1,0 +1,122 @@
+name: Build Uptimy Agent
+
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    outputs:
+      has_new: ${{ steps.check.outputs.has_new }}
+      version: ${{ steps.check.outputs.version }}
+      ref: ${{ steps.check.outputs.ref }}
+      tag_name: ${{ steps.check.outputs.tag_name }}
+    steps:
+      - name: Check upstream latest version and existing release
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPSTREAM_REPO: uptimy/agent
+          TARGET_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # 1. Lấy release mới nhất từ upstream, fallback sang tags nếu chưa có release
+          UPSTREAM_JSON=$(curl -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/${UPSTREAM_REPO}/releases/latest" || true)
+
+          RAW_TAG=$(echo "$UPSTREAM_JSON" | jq -r '.tag_name // empty')
+
+          if [ -z "$RAW_TAG" ]; then
+            RAW_TAG=$(curl -fsSL \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              "https://api.github.com/repos/${UPSTREAM_REPO}/tags?per_page=1" | jq -r '.[0].name // empty')
+          fi
+
+          if [ -z "$RAW_TAG" ]; then
+            echo "Không lấy được phiên bản upstream từ ${UPSTREAM_REPO}."
+            exit 1
+          fi
+
+          VERSION="${RAW_TAG#v}"
+          TAG_NAME="uptimy-agent-${VERSION}"
+
+          echo "Upstream tag: ${RAW_TAG} -> version: ${VERSION}"
+          echo "Target tag_name: ${TAG_NAME}"
+
+          # 2. Kiểm tra xem release/tag đã tồn tại ở repo hiện tại chưa
+          HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/${TARGET_REPO}/releases/tags/${TAG_NAME}")
+
+          if [ "$HTTP_STATUS" -eq 200 ]; then
+            echo "Phiên bản ${VERSION} (${TAG_NAME}) đã tồn tại. Dừng workflow."
+            echo "has_new=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "has_new=true" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "ref=${RAW_TAG}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+
+  build-and-release:
+    needs: check-version
+    if: needs.check-version.outputs.has_new == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+      REF: ${{ needs.check-version.outputs.ref }}
+      TAG_NAME: ${{ needs.check-version.outputs.tag_name }}
+    steps:
+      - name: Checkout uptimy/agent source
+        uses: actions/checkout@v4
+        with:
+          repository: uptimy/agent
+          ref: ${{ env.REF }}
+          path: src
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+
+      - name: Build binary for FreeBSD amd64
+        working-directory: src
+        env:
+          GOOS: freebsd
+          GOARCH: amd64
+          CGO_ENABLED: "0"
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ../dist
+          go build -trimpath -ldflags="-s -w" -o ../dist/uptimy-agent ./cmd/uptimy-agent
+
+      - name: Package tar.gz archive
+        working-directory: dist
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE_NAME="uptimy-agent-${VERSION}-freebsd-amd64.tar.gz"
+          tar -czf "../${ARCHIVE_NAME}" uptimy-agent
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG_NAME }}
+          name: ${{ env.TAG_NAME }}
+          files: |
+            uptimy-agent-${{ env.VERSION }}-freebsd-amd64.tar.gz
+          generate_release_notes: true
