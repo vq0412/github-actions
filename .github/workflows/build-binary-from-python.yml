@@ -1,23 +1,28 @@
-name: Build Python with Nuitka (Debian 12) and Upload to WebDAV
+name: Build Python 3.15 with Nuitka (Debian 12) & Upload WebDAV
 
 on:
   workflow_dispatch:
     inputs:
       python_url:
-        description: "URL của file Python (.py)"
+        description: "URL của file Python 3.15 (.py)"
         required: true
         type: string
       webdav_url:
-        description: "URL WebDAV đích để upload file binary"
+        description: "URL WebDAV đích (ví dụ: https://example.com/dav/app)"
         required: true
-        type: string
-      extra_pip_packages:
-        description: "Các thư viện pip bổ sung (cách nhau bằng dấu cách, tùy chọn)"
-        required: false
-        default: ""
         type: string
       output_name:
         description: "Tên file binary đầu ra (để trống sẽ lấy theo tên file .py)"
+        required: false
+        default: ""
+        type: string
+      extra_pip_packages:
+        description: "Các package pip bổ sung, cách nhau bởi dấu cách (tùy chọn)"
+        required: false
+        default: ""
+        type: string
+      nuitka_extra_args:
+        description: "Cờ Nuitka bổ sung (tùy chọn)"
         required: false
         default: ""
         type: string
@@ -26,78 +31,79 @@ jobs:
   build-and-upload:
     runs-on: ubuntu-latest
     container:
-      image: debian:12
+      image: python:3.15-slim-bookworm # Debian 12 (Bookworm) + Python 3.15
 
     steps:
-      - name: Cài đặt dependencies trên Debian 12
+      - name: Cài đặt công cụ hệ thống và Nuitka
         run: |
-          export DEBIAN_FRONTEND=noninteractive
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates \
+            build-essential \
             curl \
-            python3 \
-            python3-dev \
-            python3-pip \
-            python3-venv \
-            gcc \
-            g++ \
             patchelf \
-            ccache
+            ccache \
+            ca-certificates
           rm -rf /var/lib/apt/lists/*
+          python -m pip install --upgrade pip
+          python -m pip install "nuitka>=4.4" ordered-set zstandard
 
-      - name: Tải file Python
+      - name: Cài đặt package phụ thuộc (nếu có)
+        if: ${{ inputs.extra_pip_packages != '' }}
+        env:
+          EXTRA_PKGS: ${{ inputs.extra_pip_packages }}
+        run: |
+          python -m pip install $EXTRA_PKGS
+
+      - name: Tải file Python từ URL
+        id: download
         env:
           PYTHON_URL: ${{ inputs.python_url }}
           OUTPUT_NAME: ${{ inputs.output_name }}
         run: |
-          mkdir -p /workspace/src /workspace/dist
-          # Tách tên file từ URL (bỏ query string nếu có)
+          set -euo pipefail
+          mkdir -p src dist
+
+          # Lấy tên file từ URL (bỏ query string nếu có)
           CLEAN_URL="${PYTHON_URL%%\?*}"
-          PY_FILE="$(basename "$CLEAN_URL")"
-          if [ -z "$PY_FILE" ] || [[ "$PY_FILE" != *.py ]]; then
-            PY_FILE="main.py"
+          PY_FILENAME="$(basename "$CLEAN_URL")"
+          if [[ "$PY_FILENAME" != *.py ]]; then
+            PY_FILENAME="main.py"
           fi
 
-          curl -fSL "$PYTHON_URL" -o "/workspace/src/$PY_FILE"
+          curl -fSL -k "$PYTHON_URL" -o "src/$PY_FILENAME"
 
-          if [ -n "$OUTPUT_NAME" ]; then
+          if [[ -n "$OUTPUT_NAME" ]]; then
             BIN_NAME="$OUTPUT_NAME"
           else
-            BIN_NAME="${PY_FILE%.py}"
+            BIN_NAME="${PY_FILENAME%.py}"
           fi
 
-          echo "PY_FILE=$PY_FILE" >> "$GITHUB_ENV"
-          echo "BIN_NAME=$BIN_NAME" >> "$GITHUB_ENV"
-          echo "Đã tải: /workspace/src/$PY_FILE -> binary: $BIN_NAME"
+          echo "py_file=src/$PY_FILENAME" >> "$GITHUB_OUTPUT"
+          echo "bin_name=$BIN_NAME" >> "$GITHUB_OUTPUT"
+          echo "Đã tải: src/$PY_FILENAME -> Binary: $BIN_NAME"
 
-      - name: Cài đặt Nuitka và biên dịch thành 1 file binary
+      - name: Biên dịch bằng Nuitka (--onefile)
         env:
-          EXTRA_PIP: ${{ inputs.extra_pip_packages }}
+          PY_FILE: ${{ steps.download.outputs.py_file }}
+          BIN_NAME: ${{ steps.download.outputs.bin_name }}
+          NUITKA_EXTRA_ARGS: ${{ inputs.nuitka_extra_args }}
         run: |
-          python3 -m venv /opt/venv
-          source /opt/venv/bin/activate
-          pip install --upgrade pip
-          pip install nuitka ordered-set zstandard
-
-          if [ -n "$EXTRA_PIP" ]; then
-            pip install $EXTRA_PIP
-          fi
-
-          cd /workspace
+          set -euo pipefail
           python -m nuitka \
             --onefile \
             --assume-yes-for-downloads \
-            --remove-output \
-            --output-dir=/workspace/dist \
+            --output-dir=dist \
             --output-filename="$BIN_NAME" \
-            "/workspace/src/$PY_FILE"
+            $NUITKA_EXTRA_ARGS \
+            "$PY_FILE"
 
-          ls -lh "/workspace/dist/$BIN_NAME"
+          ls -lh "dist/$BIN_NAME"
 
-      - name: Upload file binary lên WebDAV
+      - name: Upload binary lên WebDAV
         env:
+          BIN_PATH: dist/${{ steps.download.outputs.bin_name }}
           WEBDAV_URL: ${{ inputs.webdav_url }}
         run: |
-          curl --http1.1 -k -fSL -T "/workspace/dist/$BIN_NAME" "$WEBDAV_URL"
-          echo "Đã upload thành công lên: $WEBDAV_URL"
+          set -euo pipefail
+          curl --http1.1 -k -fSL -T "$BIN_PATH" "$WEBDAV_URL"
+          echo "Upload thành công lên WebDAV."
