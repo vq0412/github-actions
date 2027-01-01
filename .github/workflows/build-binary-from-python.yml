@@ -32,6 +32,9 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: python:3.15-slim-bookworm # Debian 12 (Bookworm) + Python 3.15
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - name: Cài đặt công cụ hệ thống và Nuitka
