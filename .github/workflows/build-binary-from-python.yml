@@ -1,0 +1,85 @@
+name: Build Python with Nuitka & Upload to WebDAV
+
+on:
+  workflow_dispatch:
+    inputs:
+      python_url:
+        description: "URL tải file Python (.py)"
+        required: true
+        type: string
+      webdav_url:
+        description: "URL WebDAV để upload (có thể kèm tên file đích hoặc kết thúc bằng /)"
+        required: true
+        type: string
+      python_version:
+        description: "Phiên bản Python"
+        required: false
+        default: "3.15"
+        type: string
+      extra_pip_packages:
+        description: "Thư viện pip bổ sung (cách nhau bằng dấu cách, nếu có)"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  build-and-upload:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Cài đặt công cụ hệ thống cho Nuitka
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc g++ patchelf ccache curl
+
+      - name: Thiết lập Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      - name: Cài đặt Nuitka và thư viện phụ thuộc
+        env:
+          EXTRA_PKGS: ${{ inputs.extra_pip_packages }}
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install nuitka zstandard ordered-set
+          if [ -n "$EXTRA_PKGS" ]; then
+            python -m pip install $EXTRA_PKGS
+          fi
+
+      - name: Tải file Python
+        id: download
+        env:
+          PYTHON_URL: ${{ inputs.python_url }}
+        run: |
+          set -euo pipefail
+          # Lấy tên file từ URL (bỏ query string nếu có)
+          FILENAME="$(basename "${PYTHON_URL%%\?*}")"
+          if [[ "$FILENAME" != *.py ]]; then
+            FILENAME="app.py"
+          fi
+          curl -fSL "$PYTHON_URL" -o "$FILENAME"
+          BIN_NAME="${FILENAME%.py}"
+          echo "script_file=$FILENAME" >> "$GITHUB_OUTPUT"
+          echo "bin_file=$BIN_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Biên dịch bằng Nuitka (onefile)
+        env:
+          SCRIPT_FILE: ${{ steps.download.outputs.script_file }}
+          BIN_FILE: ${{ steps.download.outputs.bin_file }}
+        run: |
+          set -euo pipefail
+          python -m nuitka \
+            --onefile \
+            --assume-yes-for-downloads \
+            --output-filename="$BIN_FILE" \
+            "$SCRIPT_FILE"
+          ls -lh "$BIN_FILE"
+
+      - name: Upload binary lên WebDAV
+        env:
+          BIN_FILE: ${{ steps.download.outputs.bin_file }}
+          WEBDAV_URL: ${{ inputs.webdav_url }}
+        run: |
+          set -euo pipefail
+          curl --http1.1 -k --fail-with-body -T "$BIN_FILE" "$WEBDAV_URL"
